@@ -136,7 +136,7 @@ import argparse, json, os, re, shlex, sys, threading, time, uuid
 from urllib.parse import urlparse, parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "2.6"
+VERSION = "2.7"
 LOCAL_PORT = 8766
 LOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "helper.log")
 
@@ -146,6 +146,8 @@ LOCAL_ORIGIN = re.compile(r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$")
 WRITE_RE = re.compile(r"^\s*(set|sete|crn|cr|del|rdel|bl|deb|acc|run|ldeb|lbl|lset|lcr|ldel|restart|rbs|confb\+?|trun|pol|upgrade|cvms|cvmk|cvrm|cvset)\b", re.I)
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[=>()][0-9A-Za-z]?")
 ASK_RE = re.compile(r"(\[y/n\]|\(y/n\)|\[yes/no\]|\(yes/no\)|y/n\]?|are you sure[^\n]*|continue\?)\s*[:?]?\s*$", re.I)
+# comandos que buscam arquivo/log por SFTP (log de alarmes etc.): quando pedem "Password:", a primeira tentativa e a senha do usuario do OSS
+OSSPW_CMD_RE = re.compile(r"^\s*!?\s*(lg\w*|sftp|scp|ftget|ftput)\b", re.I)
 PWD_RE = re.compile(r"(password|senha)[^\n:]{0,40}:\s*$", re.I)
 USER_RE = re.compile(r"(user\s*name|username|login|user|usuario)[^\n:]{0,40}:\s*$", re.I)
 AUTH_FAIL_RE = re.compile(r"(permission denied|authentication (fail|error)|auth fail|access denied|login incorrect|incorrect (password|login|user)|wrong password|invalid (user|password|credential|login)|bad password|unable to (connect|login|log ?in|authenticate)|failed to (connect|login|log ?in|authenticate)|could not (connect|login|authenticate)|not authori[sz]ed|too many (authentication )?failures|connection (refused|closed|reset))", re.I)
@@ -405,7 +407,10 @@ def amos_prompt(node):
         if S.prompt and last.strip() == S.prompt.strip(): return "shell"
         m = pat.match(last)
         if m: S.last_amos = m.group(1); return "amos"
-        if PWD_RE.search(last): return "pwd"
+        if PWD_RE.search(last):
+            u = (getattr(S, "user", "") or "").strip()
+            if u and u.lower() in last.lower(): return "osspwd"  # pediu a senha do proprio usuario do OSS (ex.: T3578033)
+            return "pwd"
         if USER_RE.search(last): return "user"
         if ASK_RE.search(tail[-200:]): return "ask"
         # antes: qualquer linha terminando em $ ou # (ex.: "#####" do pmxet/lt all) era tomada como "AMOS fechou"
@@ -427,6 +432,18 @@ class NodeAuth:
         self.tries = 0; self.cur = None; self.bad = set()
 
     def handle(self, r):
+        if r == "osspwd":  # senha do usuario do OSS: a mesma do login no servidor (so em memoria, nunca no log)
+            pw = S._cred[3] if getattr(S, "_cred", None) else None
+            k = getattr(self, "cmd", "") or ""; self.oss_n = getattr(self, "oss_n", {}); self.oss_n[k] = self.oss_n.get(k, 0) + 1
+            if not pw: raise RuntimeError("o servidor pediu a senha de %s e o helper nao tem a senha do login (faca o login de novo)." % S.user)
+            if self.oss_n[k] > 2: raise RuntimeError("o servidor pediu a senha de %s de novo: a senha do login foi recusada." % S.user)
+            self.job.setdefault("_secrets", [])
+            if pw not in self.job["_secrets"]: self.job["_secrets"].append(pw)
+            self.job["log"].append("Pediu a senha de %s: enviando a mesma senha do login no servidor." % S.user)
+            S.chan.send(pw + "\n"); return True
+        if r == "pwd" and OSSPW_CMD_RE.match(getattr(self, "cmd", "") or "") and getattr(self, "oss_cmd", None) != self.cmd and getattr(S, "_cred", None):
+            self.oss_cmd = self.cmd  # uma vez por comando; se pedir de novo, segue com as senhas do no
+            return self.handle("osspwd")
         if r == "user":
             if not self.user:
                 raise RuntimeError("o no pediu usuario e nenhum foi informado na aba 07 (Credenciais do no).")
@@ -512,7 +529,7 @@ def paste_script(job, node, auth, out, p):
             raise RuntimeError("o script usa {{SENHA_NO}} e nao ha senhas do no cadastradas na aba 07.")
         pw_node = auth.pwds[idx]
     pw_oss = S._cred[3] if (S._cred and "{{SENHA_OSS}}" in text) else None
-    job["_secrets"] = [x for x in (pw_node, pw_oss) if x] + list(auth.pwds)
+    job["_secrets"] = list(job.get("_secrets") or []) + [x for x in (pw_node, pw_oss) if x] + list(auth.pwds)
     lines = text.replace("\r\n", "\n").split("\n")
     while lines and not lines[-1].strip(): lines.pop()
     job["total"] = job.get("step", 0) + len(lines); per = p.get("timeout", 1800)
@@ -525,6 +542,7 @@ def paste_script(job, node, auth, out, p):
         if pw_oss: line = line.replace("{{SENHA_OSS}}", pw_oss)
         job["step"] += 1
         if shown.strip(): job["log"].append("%s> %s" % (node, shown.strip()))
+        auth.cmd = shown.strip()
         S.chan.send(line + "\n")
         txt, r = S.read_until(amos_prompt(node), maxsec=per, idle=0.5, job=job, quiet=25)
         out.append(txt)
@@ -669,7 +687,7 @@ def run_job(job):
             for c in cmds:
                 if job.get("stop"):
                     job["log"].append("Parado pelo usuario."); break
-                job["step"] += 1; job["log"].append("%s> %s" % (node, c))
+                job["step"] += 1; job["log"].append("%s> %s" % (node, c)); auth.cmd = c
                 S.chan.send(c + "\n"); since = ""; retries = 0
                 while True:
                     txt, r = S.read_until(amos_prompt(node), maxsec=p.get("timeout", 1800), idle=0.6, job=job)
