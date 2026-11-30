@@ -5507,14 +5507,22 @@ $("ossAlt").onclick = () => { const n = needNode(); if (!n) return; if (is2g(sel
 $("ossSt1").onclick = () => { const n = needNode(); if (!n) return; if (is2g(selSrv())) return start({ node: n, cmds: ["RLSTP:CELL=ALL;"] }, "comandos"); start({ node: n, cmds: lt(["st cell"]) }, "st cell"); };
 // Log automático: Pós-atividade sempre; as outras execuções quando "salvar log automático" estiver marcado. Baixa um .txt com o log da execução e a saída.
 if ($("ossAutoLog")) { $("ossAutoLog").checked = !!load().autoLog; $("ossAutoLog").onchange = () => save({ autoLog: $("ossAutoLog").checked }); }
+// nome do site para o arquivo do log: o nó digitado; se foi pelo IP, o nó desse IP (lista de IPs de gerência) ou o que aparece na saída
+function logSite(n, txt){
+  n = String(n || "").trim(); const md = modumpOf(n); if (md) return md.split("/").pop().replace(/_modump.*$/i, "").replace(/\.\w+$/, "");
+  if (n && !/^\d{1,3}(\.\d{1,3}){3}$/.test(n) && !/:/.test(n)) return n;
+  try { const k = Object.keys(NODE_IP).find((x) => NODE_IP[x] === n); if (k) return k; } catch (e) {}
+  const t = String(txt || ""), me = t.match(/ManagedElement=([\w\-]*[A-Za-z][\w\-]{2,})/), c = t.match(/(?:EUtranCell[FT]DD|NRCell(?:DU|CU))=([\w\-]*[A-Za-z][\w\-]+)/);
+  if (me) return me[1]; if (c) return c[1].replace(/-\d+-[A-Z0-9]+$/i, "").replace(/-[A-Z]$/i, "");
+  return n || "servidor";
+}
 function autoLog(tb, txt, j){
   const L = tb.lbl || {}, pos = L.label === "pós-atividade";
   if (!pos && !(load().autoLog)) return;
   if (L.label === "dcgk ~/dcgk") return;
   const d = new Date(), p2 = (x) => String(x).padStart(2, "0"), ts = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
-  const nn = String(L.node || "servidor").split("/").pop().replace(/[^\w.\-]+/g, "_"), lab = String(L.label || "comandos").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\w\-]+/g, "_");
-  const body = `# ${L.label || "comandos"} · nó ${L.node || "-"} · servidor ${L.srv || "-"} · ${d.toLocaleString("pt-BR")} · ${j.state === "done" ? "concluído" : "ERRO: " + (j.error || "")}\n` +
-    `# comandos: ${(L.cmds || []).join(" ; ")}\n\n===== LOG DA EXECUÇÃO =====\n${(tb.tlog || []).join("\n")}\n\n===== SAÍDA =====\n${txt || ""}\n`;
+  const nn = logSite(L.node, txt).replace(/[^\w.\-]+/g, "_"), lab = String(L.label || "comandos").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\w\-]+/g, "_");
+  const body = txt || "";
   const box = document.createElement("div");
   offer([{ name: `${nn}_${lab}_${ts}.txt`, data: body }], box).then(() => { log(`[${tabName(tb)}] Log salvo: ${nn}_${lab}_${ts}.txt`); setMsg(tb, (tb.msg || "") + box.innerHTML); }).catch(() => {});
 }
