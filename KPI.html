@@ -806,13 +806,20 @@ function finalizeTwamp(DS){ // média de todas as medições (4G+5G) por nó/dia
 }
 /* Pacote de atualização (KPI.zip ou vários CSVs): dfKPI4G, dfKPI5G, dfPloss4G, dfPloss5G.
    PLOSS_4G_RAW é o mesmo conteúdo do dfPloss4G em outro formato → ignorado. */
-function classify(name){var n=String(name||'').toLowerCase().replace(/^.*[\/\\]/,'');
- if(/raw/.test(n))return null;
- if(/ploss|twamp/.test(n))return {k:'tw',t:/5g/.test(n)?'5G':'4G'};
- if(/\.(csv|txt)$/.test(n))return {k:'kpi',t:/5g/.test(n)?'5G':(/4g/.test(n)?'4G':null)};
+function classify(name){var n=String(name||'').toLowerCase().replace(/^.*[\/\\]/,''),raw=/raw/.test(n);
+ if(/ploss|twamp/.test(n))return {k:'tw',t:/5g/.test(n)?'5G':'4G',raw:raw};
+ if(/\.(csv|txt)$/.test(n))return {k:'kpi',t:/5g/.test(n)?'5G':(/4g/.test(n)?'4G':null),raw:raw};
  return null;}
+function pkgOf(name){var i=String(name).lastIndexOf('/');return i>0?name.substr(0,i):'';}
+function dropRawDup(srcs){ // no mesmo pacote, se existir dfKPI/dfPloss da mesma tecnologia, o *_RAW é o mesmo dado → ignorado
+ var have={},i,c,out=[];
+ for(i=0;i<srcs.length;i++){c=classify(srcs[i].name);if(c&&!c.raw)have[pkgOf(srcs[i].name)+'|'+c.k+'|'+c.t]=1;}
+ for(i=0;i<srcs.length;i++){c=classify(srcs[i].name);if(c&&c.raw&&have[pkgOf(srcs[i].name)+'|'+c.k+'|'+c.t])continue;out.push(srcs[i]);}
+ return out;
+}
 function loadSources(srcs,prog,done){ // srcs: [{name, text:function(cb)}]
  var kpi=[],tw=[],i;
+ srcs=dropRawDup(srcs);
  for(i=0;i<srcs.length;i++){var c=classify(srcs[i].name);if(!c)continue;srcs[i].c=c;(c.k==='kpi'?kpi:tw).push(srcs[i]);}
  if(!kpi.length){done(null,'Nenhum arquivo de KPI encontrado (esperado dfKPI4G.csv / dfKPI5G.csv).');return;}
  // histórico primeiro; o pacote mais recente (KPI.zip) é lido depois e prevalece nos dias que se repetem
