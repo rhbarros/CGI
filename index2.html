@@ -762,7 +762,7 @@ hget ^NRCellDU cellLocalId|nRPCI|nRTAC|nCI|secondaryCellOnly|cellState|ssbFreque
       <div class="row" style="margin:0"><button class="btn" id="ossToIn" disabled>Enviar saída para a Entrada</button><button class="btn" id="ossToKg" disabled>Enviar saída para o KGET Analyzer</button><button class="btn" id="ossDl" disabled>Baixar saída (.txt)</button><button class="btn" id="ossLogDl">Exportar log (.txt)</button><button class="btn" id="ossConDl" disabled>Baixar tela inteira (.txt)</button><button class="btn" id="ossConClr" disabled>Limpar tela</button></div>
       <pre class="oss-out" id="ossOut" hidden></pre>
       <h3 class="sub" id="ossCmdH">Comandos AMOS <span class="note" id="ossCmdTab" style="margin:0;font-weight:400"></span></h3>
-      <div class="row" style="margin:0"><input type="text" id="ossCmd" list="ossCmdHist" autocomplete="off" placeholder="ex.: get EUtranCellFDD qRxLevMin  (vários: separe com ;) · ↑ ↓ = histórico · Enter executa" spellcheck="false"><datalist id="ossCmdHist"></datalist><button class="btn" id="ossRun">Executar</button><button class="btn" id="ossHistB" aria-expanded="false">Histórico</button></div>
+      <div class="row" style="margin:0"><input type="text" id="ossCmd" list="ossCmdHist" autocomplete="off" placeholder="ex.: get EUtranCellFDD qRxLevMin  (vários: separe com ;) · ↑ ↓ = histórico · Enter executa" spellcheck="false"><datalist id="ossCmdHist"></datalist><button class="btn" id="ossRun">Executar</button><button class="btn" id="ossHistB" aria-expanded="false">Histórico</button><label class="note" style="margin:0 0 0 6px;align-self:center" title="Ao terminar cada execução, baixa um .txt com o log e a saída (o botão Pós-atividade salva sempre)"><input type="checkbox" id="ossAutoLog"> salvar log automático</label></div>
       <div id="ossHistBox" hidden style="max-height:220px;overflow:auto;border:1px solid var(--bg4);border-radius:6px;padding:6px"></div>
       <div id="ossConfirm"></div>
       <div id="ossAsk"></div>
@@ -5392,6 +5392,7 @@ function pollEnd(tb, j){
     if (j.state === "done" && tb.lbl && tb.lbl.node && nodeOpts().keepOpen) tb.curNode = tb.lbl.node; else if (j.state === "error") tb.curNode = "";
     btns(); tabsDraw(); status();
     conAdd(tb, txt, j);
+    try { autoLog(tb, txt, j); } catch (e) {}
     if (j.state === "error") { setMsg(tb, `<div class="msg bad">${escH(j.error)}</div>` + (/senha/i.test(j.error || "") && tb.lbl && tb.lbl.node && !is2g(servers[tb.srv]) ? npwForm(tb.lbl.node) : "")); return; }
     if (tb.after) tb.after(txt, j, tb);
     try { if (is2g(servers[tb.srv]) && /MANAGED OBJECT STATUS/i.test(txt)) { const d = rxmspDiag(txt); if (d) setMsg(tb, (tb.msg || "") + d); } } catch (e) {}
@@ -5504,6 +5505,19 @@ function toKg(txt){
 }
 $("ossAlt").onclick = () => { const n = needNode(); if (!n) return; if (is2g(selSrv())) return start({ node: n, cmds: ["ALLIP;"] }, "comandos"); start({ node: n, cmds: lt(["alt"]) }, "alarmes (alt)"); };
 $("ossSt1").onclick = () => { const n = needNode(); if (!n) return; if (is2g(selSrv())) return start({ node: n, cmds: ["RLSTP:CELL=ALL;"] }, "comandos"); start({ node: n, cmds: lt(["st cell"]) }, "st cell"); };
+// Log automático: Pós-atividade sempre; as outras execuções quando "salvar log automático" estiver marcado. Baixa um .txt com o log da execução e a saída.
+if ($("ossAutoLog")) { $("ossAutoLog").checked = !!load().autoLog; $("ossAutoLog").onchange = () => save({ autoLog: $("ossAutoLog").checked }); }
+function autoLog(tb, txt, j){
+  const L = tb.lbl || {}, pos = L.label === "pós-atividade";
+  if (!pos && !(load().autoLog)) return;
+  if (L.label === "dcgk ~/dcgk") return;
+  const d = new Date(), p2 = (x) => String(x).padStart(2, "0"), ts = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
+  const nn = String(L.node || "servidor").split("/").pop().replace(/[^\w.\-]+/g, "_"), lab = String(L.label || "comandos").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\w\-]+/g, "_");
+  const body = `# ${L.label || "comandos"} · nó ${L.node || "-"} · servidor ${L.srv || "-"} · ${d.toLocaleString("pt-BR")} · ${j.state === "done" ? "concluído" : "ERRO: " + (j.error || "")}\n` +
+    `# comandos: ${(L.cmds || []).join(" ; ")}\n\n===== LOG DA EXECUÇÃO =====\n${(tb.tlog || []).join("\n")}\n\n===== SAÍDA =====\n${txt || ""}\n`;
+  const box = document.createElement("div");
+  offer([{ name: `${nn}_${lab}_${ts}.txt`, data: body }], box).then(() => { log(`[${tabName(tb)}] Log salvo: ${nn}_${lab}_${ts}.txt`); setMsg(tb, (tb.msg || "") + box.innerHTML); }).catch(() => {});
+}
 // Pós-atividade: checagem padrão do site depois da atividade (o run do LTE_USERS.mos vai junto: o clique no botão é a confirmação)
 const POS_CMDS = ["st cell", "run /home/shared/T3578033/LTE_USERS.mos", "hget field productdata", "hget rfPort=(A|B|C|D) vswrValue|dlFrequency",
   "hget AntennaUnitGroup=.*,AntennaNearUnit=.*,RetSubUnit=.* userLabel|iuantAntennaModelNumber|electrical|maxTilt|minTilt|operationalState|calibrationStatus", "alt"];
