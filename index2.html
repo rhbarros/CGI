@@ -5211,6 +5211,40 @@ function pollAsk(tb, j){
   if (q !== tb.ask) { tb.ask = q; askDraw(tb); }
   setTimeout(() => poll(tb), j.state === "ask" ? 600 : 800);
 }
+
+// ---------- sftp://usuario@host:porta/caminho/arquivo: traz o arquivo do servidor OSS para este PC (só leitura) ----------
+// Usa a sessão já logada do servidor (o usuário da URL é ignorado), num terminal à parte (não mexe no AMOS aberto da aba).
+// O arquivo passa em base64 pelo terminal: funciona com o helper atual, sem SFTP.
+function sftpParse(v){
+  return String(v || "").split(/[\s;]+/).filter(Boolean).map((u) => { const m = u.match(/^sftp:\/\/(?:[^@\/]+@)?([^:\/]+)(?::(\d+))?(\/.+)$/i); if (!m) return null;
+    let p = m[3]; try { p = decodeURIComponent(p); } catch (e) {} return { url: u, host: m[1], port: +(m[2] || 5022), path: p }; }).filter(Boolean);
+}
+async function sftpGet(v){
+  const L = sftpParse(v), el = $("ossMsg");
+  if (!L.length) { el.innerHTML = `<div class="msg warn">Formato: sftp://usuário@IP:porta/caminho/arquivo</div>`; return; }
+  const files = [];
+  for (const f of L) {
+    let si = servers.findIndex((s) => s.host && String(s.host).trim() === f.host && (+s.port || 5022) === f.port);
+    if (si < 0) si = servers.findIndex((s) => s.host && String(s.host).trim() === f.host);
+    const srv = si >= 0 ? servers[si] : selSrv(), name = f.path.split("/").pop() || "arquivo";
+    if (!srv || !srv.host) { el.innerHTML = `<div class="msg bad">Nenhum servidor configurado para ${escH(f.host)}.</div>`; return; }
+    if (!SS.some((x) => x.key === keyOf(srv) && x.logged)) { el.innerHTML = `<div class="msg warn">Faça o login no ${escH(srv.name)} (${escH(f.host)}) para trazer ${escH(name)}.</div>`; return; }
+    if (si < 0) log(`[sftp] ${f.host} não está na lista de servidores: usando ${srv.name}.`, "er");
+    log(`[sftp] ▶ Trazendo ${f.path} do ${srv.name}...`, "cmd"); el.innerHTML = `<div class="msg">Trazendo ${escH(name)} do ${escH(srv.name)}…</div>`;
+    const q = "'" + f.path.replace(/'/g, "'\\''") + "'";
+    let r; try { r = await call("/job", { server: keyOf(srv), lane: 9, kind: "shell", timeout: 600, cmds: [`printf '__SF%sB__\\n' TP; base64 -w0 ${q} 2>&1; printf '\\n__SF%sE__\\n' TP`] }); }
+    catch (e) { el.innerHTML = `<div class="msg bad">${escH(e.message || e)}</div>`; return; }
+    if (!r.ok) { el.innerHTML = `<div class="msg bad">Não iniciou: ${escH(r.erro)}</div>`; return; }
+    let j; for (let k = 0; k < 1200; k++) { await new Promise((ok) => setTimeout(ok, 700)); try { j = await call("/job?id=" + r.id + "&since=0"); } catch (e) { break; } if (j.state !== "running" && j.state !== "ask") break; }
+    let out = ""; try { out = await call("/job/out?id=" + r.id); } catch (e) {}
+    const a = out.lastIndexOf("__SFTPB__"), b = out.lastIndexOf("__SFTPE__"), body = a >= 0 && b > a ? out.slice(a + 9, b).replace(/\s+/g, "") : "";
+    if (!body || !/^[A-Za-z0-9+\/=]+$/.test(body)) { const why = (a >= 0 && b > a ? out.slice(a + 9, b) : (j && j.error) || out.slice(-300)).replace(/\r/g, "").trim();
+      log(`[sftp] ERRO: ${why}`, "er"); el.innerHTML = `<div class="msg bad">Não consegui trazer ${escH(f.path)}: ${escH(why || "sem resposta")}</div>`; return; }
+    const bin = atob(body), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    files.push({ name, data: u8 }); log(`[sftp] Arquivo recebido: ${name} (${(u8.length / 1024).toFixed(1)} KB).`);
+  }
+  await offer(files, el);
+}
 // ---------- Diagnóstico do RXMSP (2G Ericsson): lê o MANAGED OBJECT STATUS e aponta MOs fora e possíveis causas ----------
 // Só leitura: não muda nada no nó. Os comandos sugeridos são de consulta (print) e vão para o campo de comando ao clicar.
 const RX_MO = { TG: "grupo de transceptores (o site/célula 2G)", CF: "função central (DXU/controle do site)", IS: "interface switch (DXU)", CON: "concentrador LAPD (DXU)",
@@ -5491,6 +5525,7 @@ $("ossCmd").addEventListener("keydown", (e) => {
 });
 histDraw(); tabShow();
 $("ossRun").onclick = () => {
+  if (/^\s*sftp:\/\//i.test($("ossCmd").value)) { const v = $("ossCmd").value.trim(); histAdd(v); $("ossCmd").value = ""; sftpGet(v); return; }
   const cm = $("ossCmd").value.trim(), md = /^!?amos\s+\//i.test(cm) ? modumpOf(cm) : "";
   if (md) { // "amos /caminho/arquivo_modump.zip" no campo de comandos: abre o AMOS offline nesse arquivo (no CVOA)
     histAdd(cm); $("ossCmd").value = ""; $("ossNode").value = md; const tb = T(); tb.node = md; autoSrv(tb); tabsSave(); tabsDraw(); try { nodePwSync(); } catch (e) {}
