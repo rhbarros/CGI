@@ -786,6 +786,7 @@ hget ^NRCellDU cellLocalId|nRPCI|nRTAC|nCI|secondaryCellOnly|cellState|ssbFreque
         <div class="oss-act"><b>Rodada 1 → Entrada</b><span class="note">Roda os hget da aba 01, cola as respostas e processa (BULKLOAD/CDD).</span><button class="btn primary" id="ossR1">Coletar e processar</button></div>
         <div class="oss-act"><b>KGET → KGET Analyzer</b><span class="note">Roda <code>dcgk ~/dcgk</code> no nó (pode levar alguns minutos), traz o pacote gerado e abre a análise completa na aba 06.</span><button class="btn primary" id="ossKget">Gerar kget e analisar</button></div>
         <div class="oss-act"><b>Alarmes e estado</b><span class="note">Alarmes ativos e estado de células, rádios e links.</span><div class="row" style="margin:0"><button class="btn" id="ossAlt">alt</button><button class="btn" id="ossSt1">st cell</button><button class="btn" id="ossSt2">st ri|rfport</button></div></div>
+        <div class="oss-act"><b>Pós-atividade</b><span class="note">Checagem do site depois da atividade: st cell, LTE_USERS.mos, productdata, VSWR/frequência dos rfPorts, RET e alarmes.</span><div class="row" style="margin:0"><button class="btn" id="ossPos" title="st cell · run /home/shared/T3578033/LTE_USERS.mos · hget field productdata · hget rfPort=(A|B|C|D) vswrValue|dlFrequency · hget AntennaUnitGroup=.*,AntennaNearUnit=.*,RetSubUnit=.* ... · alt">Pós-atividade</button></div></div>
       </div>
       <h3 class="sub">Rodar script (.mos)</h3>
       <div class="row" style="margin:0"><input type="file" id="ossFile" accept=".mos,.txt" multiple><span class="note" id="ossFileN"></span></div>
@@ -4968,7 +4969,7 @@ function btns(){
   const tb = TABS && TABS.length ? T() : { busy: false, out: "", curNode: "" };
   O.busy = tb.busy; O.out = tb.out; O.curNode = tb.curNode;
   const can = O.online && O.logged && !O.busy, g2 = is2g(selSrv());
-  ["ossR1", "ossKget", "ossAlt", "ossSt1", "ossSt2", "ossRun", "ossScan"].forEach((id) => $(id).disabled = !can || (g2 && ["ossR1", "ossKget", "ossSt2", "ossScan"].includes(id)));
+  ["ossR1", "ossKget", "ossAlt", "ossSt1", "ossSt2", "ossRun", "ossScan"].forEach((id) => $(id).disabled = !can || (g2 && ["ossR1", "ossKget", "ossSt2", "ossScan"].includes(id))); if ($("ossPos")) $("ossPos").disabled = !can || g2;
   $("ossAlt").textContent = g2 ? "ALLIP;" : "alt"; $("ossSt1").textContent = g2 ? "RLSTP:CELL=ALL;" : "st cell";
   $("ossCmd").placeholder = g2 ? "MML no BSC (eaw), ex.: RLSTP:CELL=ALL;  ALLIP;  · ↑ ↓ = histórico · Enter executa" : "ex.: get EUtranCellFDD qRxLevMin  (vários: separe com ;) · ↑ ↓ = histórico · Enter executa";
   $("ossLogin").disabled = !O.online; $("ossLoginAll").disabled = !O.online;
@@ -5503,6 +5504,10 @@ function toKg(txt){
 }
 $("ossAlt").onclick = () => { const n = needNode(); if (!n) return; if (is2g(selSrv())) return start({ node: n, cmds: ["ALLIP;"] }, "comandos"); start({ node: n, cmds: lt(["alt"]) }, "alarmes (alt)"); };
 $("ossSt1").onclick = () => { const n = needNode(); if (!n) return; if (is2g(selSrv())) return start({ node: n, cmds: ["RLSTP:CELL=ALL;"] }, "comandos"); start({ node: n, cmds: lt(["st cell"]) }, "st cell"); };
+// Pós-atividade: checagem padrão do site depois da atividade (o run do LTE_USERS.mos vai junto: o clique no botão é a confirmação)
+const POS_CMDS = ["st cell", "run /home/shared/T3578033/LTE_USERS.mos", "hget field productdata", "hget rfPort=(A|B|C|D) vswrValue|dlFrequency",
+  "hget AntennaUnitGroup=.*,AntennaNearUnit=.*,RetSubUnit=.* userLabel|iuantAntennaModelNumber|electrical|maxTilt|minTilt|operationalState|calibrationStatus", "alt"];
+if ($("ossPos")) $("ossPos").onclick = () => { const n = needNode(); if (n) start({ node: n, cmds: lt(POS_CMDS), confirmWrites: true }, "pós-atividade"); };
 $("ossSt2").onclick = () => { const n = needNode(); if (n) start({ node: n, cmds: lt(["st ri", "st rfport"]) }, "st ri / rfport"); };
 // ---------- histórico dos comandos AMOS (fica neste navegador) ----------
 let HIST = load().cmdHist || [], hPos = -1;
