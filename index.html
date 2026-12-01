@@ -246,7 +246,7 @@ body.role-busca #page-busca [onclick*="goMap"]{display:none!important;}
   </div>
 </div>
 <button id="theme-btn" type="button" onclick="toggleTheme()" title="Alternar tema claro / escuro"><span id="theme-ico">☀️</span><span id="theme-lbl">Tema claro</span></button>
-<div id="auth-badge"><span id="auth-who"></span><a id="auth-logout">Sair</a></div>
+<div id="auth-badge"><span id="auth-who"></span><a id="cgi-zip-dl" href="CGI.zip" download="CGI.zip" title="Baixar a base completa da CGI (CGI.zip)">⬇ CGI.zip</a><a id="auth-logout">Sair</a></div>
 <div id="upload-screen">
   <div class="upload-box" id="drop-zone">
     <div style="text-align:center;margin-bottom:22px;">
@@ -258,6 +258,7 @@ body.role-busca #page-busca [onclick*="goMap"]{display:none!important;}
       <button class="upload-btn" onclick="document.getElementById('file-input').click()">Selecionar CSV ou XLSX</button>
       <input type="file" id="file-input" accept=".csv,.txt,.xlsx,.xls">
       <div style="font-size:10px;color:var(--text3);font-family:'DM Mono',monospace;margin-top:10px;">Arraste e solte também funciona</div>
+      <div style="margin-top:12px;"><a href="CGI.zip" download="CGI.zip" style="font-size:11px;color:var(--c1);text-decoration:none;font-weight:700;" title="Base completa da CGI">⬇ Baixar o CGI.zip completo</a></div>
       <div id="load-status"></div>
     </div>
     <div id="col-map-section" style="display:none;">
