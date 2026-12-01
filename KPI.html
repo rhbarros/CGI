@@ -690,8 +690,18 @@ function fetchFirst(names,cb,i){
 /* ═════════════ PARSE KPI ═════════════ */
 function newCtx(){var raw={site:[],day:[]};for(var m=0;m<MET.length;m++)raw[MET[m]]=[];return {raw:raw,sites:[],siteIdx:{},byName:{},hasCol:{},files:[]};}
 function sniffSep(text){var first=text.substr(0,4000).split(/\r?\n/)[0];return (first.split(';').length>first.split(',').length)?';':(first.split('\t').length>first.split(',').length?'\t':',');}
+function numModes(text,sep){ // por coluna: 'br' (vírgula decimal, ponto de milhar), 'th' (só ponto de milhar) ou padrão
+ var res=Papa.parse(text.substr(0,600000),{delimiter:sep,preview:3000,skipEmptyLines:true}),rows=res.data,modes=[],c,r;
+ if(!rows.length)return modes;
+ for(c=0;c<rows[0].length;c++){var com=0,thm=0,dotOther=0;
+  for(r=1;r<rows.length;r++){var v=rows[r][c];if(v==null||v==='')continue;v=String(v).trim().replace('%','');
+   if(/^-?[\d.]+,\d+$/.test(v))com++;else if(/^-?\d{1,3}(\.\d{3})+$/.test(v))thm++;else if(/^-?\d+\.\d+$/.test(v))dotOther++;}
+  modes[c]=com?'br':((thm>=5&&!dotOther)?'th':'');}
+ return modes;
+}
+function numM(v,m){if(!m)return num(v);if(v==null||v==='')return NaN;var t=String(v).trim().replace(/\./g,'');if(m==='br')t=t.replace(',','.');var x=parseFloat(t);return isFinite(x)?x:NaN;}
 function parseKPIInto(text,ctx,tech,prog,cb){
- var sep=sniffSep(text),col=null,raw=ctx.raw,sites=ctx.sites,siteIdx=ctx.siteIdx,start=raw.site.length,rowsN=0,totalLen=text.length;
+ var sep=sniffSep(text),col=null,modes=numModes(text,sep),raw=ctx.raw,sites=ctx.sites,siteIdx=ctx.siteIdx,start=raw.site.length,rowsN=0,totalLen=text.length;
  Papa.parse(text,{delimiter:sep,skipEmptyLines:true,
   step:function(res){
    var r=res.data;
@@ -715,7 +725,7 @@ function parseKPIInto(text,ctx,tech,prog,cb){
     sites.push({id:sname,tech:tk,uf:uf||'ND',anf:anf,mun:col.mun!=null?String(r[col.mun]||'').trim().toUpperCase():'',vendor:col.vendor!=null?String(r[col.vendor]||'').trim().toUpperCase():'',regional:reg,classe:cl||'Sem classe',sid:col.sid!=null?String(r[col.sid]||'').trim():'',lat:NaN,lon:NaN,cells:0,bands:''});
    }
    raw.site.push(si);raw.day.push(isoDay(r[col.day]));
-   for(var k=0;k<MET.length;k++){var c=col[MET[k]];raw[MET[k]].push(c!=null?num(r[c]):NaN);}
+   for(var k=0;k<MET.length;k++){var c=col[MET[k]];raw[MET[k]].push(c!=null?numM(r[c],modes[c]):NaN);}
    rowsN++;
    if(prog&&rowsN%20000===0)prog(res.meta.cursor/totalLen);
   },
@@ -823,8 +833,9 @@ function loadSources(srcs,prog,done){ // srcs: [{name, text:function(cb)}]
  for(i=0;i<srcs.length;i++){var c=classify(srcs[i].name);if(!c)continue;srcs[i].c=c;(c.k==='kpi'?kpi:tw).push(srcs[i]);}
  if(!kpi.length){done(null,'Nenhum arquivo de KPI encontrado (esperado dfKPI4G.csv / dfKPI5G.csv).');return;}
  // histórico primeiro; o pacote mais recente (KPI.zip) é lido depois e prevalece nos dias que se repetem
- function hist(x){return /hist/i.test(x.name)?0:1;}
- kpi.sort(function(a,b){return hist(a)-hist(b);});
+ for(i=0;i<kpi.length;i++)kpi[i]._o=i;
+ function hist(x){var n=x.name;if(/^KPI_HISTORICO/i.test(n)||(/hist/i.test(n)&&!/historico\//i.test(n)))return 0;if(/historico\//i.test(n))return 1;return 2;}
+ kpi.sort(function(a,b){return (hist(a)-hist(b))||(a._o-b._o);});
  var steps=kpi.length+tw.length,stepN=0,ctx=newCtx(),DS=null,log=[];
  function P(p){if(prog)prog((stepN+p)/steps);}
  function nextKpi(j){
@@ -2011,7 +2022,7 @@ function boot(){
  bindUI();
  if(!/^https?:/.test(location.protocol)){$('autoload').textContent='Abra os arquivos acima (ou publique o KPI.html junto com KPI.zip e CGI.zip para carga automática).';return;}
  $('autoload').textContent='🔎 Procurando KPI_HISTORICO.zip e KPI.zip ao lado do KPI.html…';$('st-kpi').textContent='Buscando automaticamente…';
- fetchAllBundles(['KPI_HISTORICO.zip','KPI.zip'],function(srcs,zname){
+ fetchHistList(function(arch){fetchAllBundles(['KPI_HISTORICO.zip'].concat(arch,['KPI.zip']),function(srcs,zname){
   if(srcs&&isBundle(srcs)){
    $('autoload').textContent='📦 '+zname+' encontrado · processando '+srcs.length+' arquivos…';
    loadSources(srcs,function(p){$('pb-kpi').style.width=(p*100)+'%';},function(ds,err){if(!ds){$('st-kpi').textContent='❌ '+err;return;}kpiLoaded(ds);startDashboard();});
@@ -2027,6 +2038,12 @@ function boot(){
   });
  });
  });
+ });
+}
+function fetchHistList(cb){ // historico/lista.txt: pacotes KPI.zip anteriores, um por linha (mais antigo primeiro)
+ fetch('historico/lista.txt',{cache:'no-cache'}).then(function(r){if(!r.ok)throw 0;return r.text();}).then(function(t){
+  var out=[],ls=t.split(/\r?\n/);for(var i=0;i<ls.length;i++){var n=ls[i].trim();if(n&&/\.zip$/i.test(n)&&n.charAt(0)!=='#')out.push('historico/'+n.replace(/^historico\//,''));}cb(out);
+ })['catch'](function(){cb([]);});
 }
 function fetchAllBundles(names,cb){ // busca todos os pacotes existentes e junta as fontes
  var out=[],found=[],i=0;
