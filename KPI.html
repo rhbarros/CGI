@@ -756,6 +756,7 @@ function scaleSlice(raw,col,start){ // escalas por arquivo: dfKPI vêm em fraç�
  var tq=quick(raw.tdl,start);if(tq.med>1000){for(k=0;k<2;k++){var b=raw[k?'tul':'tdl'];for(i=start;i<b.length;i++)b[i]/=1000;}}
  if(col.vol!=null&&nk(col._names[col.vol]).indexOf('gb')<0){for(i=start;i<raw.vol.length;i++)raw.vol[i]/=1e6;}
 }
+var KEEP_DAYS=15; // histórico mantido no dashboard (dias mais recentes)
 function countHas(H){var n=0;for(var i=0;i<H.length;i++)if(H[i])n++;return n;}
 function buildDataset(ctx){
  var raw=ctx.raw,sites=ctx.sites,i,m;
@@ -763,12 +764,20 @@ function buildDataset(ctx){
  // sonda TWAMP fora (DISP_TWAMP = 0 → PLOSS 100%): não é perda real, vira 'sem medição'
  for(i=0;i<raw.dtw.length;i++){if(raw.dtw[i]===0){raw.ploss[i]=NaN;raw.plmax[i]=NaN;raw.lat[i]=NaN;raw.jit[i]=NaN;}}
  var dset={};for(i=0;i<raw.day.length;i++)dset[raw.day[i]]=1;
- var days=keys(dset).sort();var dIdx={};for(i=0;i<days.length;i++)dIdx[days[i]]=i;
+ var days=keys(dset).sort();
+ if(days.length>KEEP_DAYS)days=days.slice(days.length-KEEP_DAYS); // janela móvel: só os últimos KEEP_DAYS dias
+ var dIdx={};for(i=0;i<days.length;i++)dIdx[days[i]]=i;
+ // sites sem nenhum dia dentro da janela saem da base (não ficam como "Sem dados")
+ var used=new Uint8Array(sites.length),remap=[],ns2=[],sIdx2={},byN2={};
+ for(i=0;i<raw.site.length;i++)if(dIdx[raw.day[i]]!=null)used[raw.site[i]]=1;
+ for(i=0;i<sites.length;i++){if(!used[i]){remap.push(-1);continue;}remap.push(ns2.length);var st0=sites[i];sIdx2[st0.tech+'|'+st0.id]=ns2.length;(byN2[st0.id]=byN2[st0.id]||[]).push(ns2.length);ns2.push(st0);}
+ if(ns2.length<sites.length){for(i=0;i<raw.site.length;i++)raw.site[i]=remap[raw.site[i]];sites=ns2;ctx.sites=ns2;ctx.siteIdx=sIdx2;ctx.byName=byN2;}
  var NS=sites.length,ND=days.length,N=NS*ND;
  var A={};for(m=0;m<MET.length;m++){var arr=new Float32Array(N);for(i=0;i<N;i++)arr[i]=NaN;A[MET[m]]=arr;}
  var HAS=new Uint8Array(N);
  for(i=0;i<raw.site.length;i++){
-  var o=raw.site[i]*ND+dIdx[raw.day[i]];HAS[o]=1;
+  var di0=dIdx[raw.day[i]];if(di0==null||raw.site[i]<0)continue;
+  var o=raw.site[i]*ND+di0;HAS[o]=1;
   for(m=0;m<MET.length;m++){var v=raw[MET[m]][i];if(v===v)A[MET[m]][o]=v;}
  }
  var hasCol={};for(m=0;m<MET.length;m++)hasCol[MET[m]]=!!ctx.hasCol[MET[m]];
@@ -2021,8 +2030,8 @@ function toggleTheme(){
 function boot(){
  bindUI();
  if(!/^https?:/.test(location.protocol)){$('autoload').textContent='Abra os arquivos acima (ou publique o KPI.html junto com KPI.zip e CGI.zip para carga automática).';return;}
- $('autoload').textContent='🔎 Procurando KPI_HISTORICO.zip e KPI.zip ao lado do KPI.html…';$('st-kpi').textContent='Buscando automaticamente…';
- fetchHistList(function(arch){fetchAllBundles(['KPI_HISTORICO.zip'].concat(arch,['KPI.zip']),function(srcs,zname){
+ $('autoload').textContent='🔎 Procurando KPI.zip e o histórico ao lado do KPI.html…';$('st-kpi').textContent='Buscando automaticamente…';
+ fetchHistList(function(arch){fetchAllBundles(arch.concat(['KPI.zip']),function(srcs,zname){
   if(srcs&&isBundle(srcs)){
    $('autoload').textContent='📦 '+zname+' encontrado · processando '+srcs.length+' arquivos…';
    loadSources(srcs,function(p){$('pb-kpi').style.width=(p*100)+'%';},function(ds,err){if(!ds){$('st-kpi').textContent='❌ '+err;return;}kpiLoaded(ds);startDashboard();});
