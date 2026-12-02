@@ -501,6 +501,7 @@ body.role-busca #pg-site{display:block!important;}
   </div>
   <div class="card">
    <div class="card-title">Sites mais carregados <small>PRB DL no dia selecionado · média e pico da janela</small> <button class="rbtn" id="cap-exp">⬇ CSV</button></div>
+   <div class="tools"><input class="sbox" id="cap-q" placeholder="Buscar site, Station ID ou município…"><span id="cap-filters" style="display:flex;gap:8px;flex-wrap:wrap"></span><button class="rbtn" id="cap-clear">✕ Limpar</button><small class="note" id="cap-sub"></small></div>
    <div class="tscroll"><table class="dtbl" id="cap-tbl"></table></div>
   </div>
  </div>
@@ -1495,10 +1496,20 @@ function renderCap(){
  var uk=keys(byU).sort(function(a,b){return byU[b]-byU[a];});
  mk('c-capvol',{type:'bar',data:{labels:uk,datasets:[{label:'TB',data:uk.map(function(u){return byU[u]/1000;}),backgroundColor:uk.map(function(u,j){return PAL[j%PAL.length];}),borderRadius:4}]},options:{maintainAspectRatio:false,scales:{x:{grid:{display:false}},y:{grid:gridOpt(),title:{display:true,text:'TB'}}},plugins:{legend:{display:false}},onClick:function(e,els){if(els.length)setFilter('uf',[uk[els[0].index]]);}}});
  var rows=[];for(i=0;i<FS.length;i++){var si=FS[i],o2=si*D.ND+DI;if(A.prbdl[o2]===A.prbdl[o2])rows.push({si:si,p:A.prbdl[o2],pa:siteAvg('prbdl',si,d0,DI),pm:siteMax('prbdl',si,d0,DI),pu:A.prbul[o2],t:A.tdl[o2],u:A.usr[o2],v:A.vol[o2],pr:A.prba[o2]});}
- rows.sort(function(a,b){return b.p-a.p;});rows=rows.slice(0,60);EXP.cap=rows;
- var t='<thead><tr><th>Site</th><th>Município</th><th>Vendor</th><th class="num">PRB DL %</th><th class="num">Média janela</th><th class="num">Pico janela</th><th class="num">PRB UL %</th><th class="num">PRBs disp.</th><th class="num">TPUT DL Mbps</th><th class="num">Usuários</th><th class="num">Vol GB</th></tr></thead><tbody>';
- for(i=0;i<rows.length;i++){var r=rows[i],s=D.sites[r.si];t+='<tr data-si="'+r.si+'"><td><b>'+esc(s.id)+'</b></td><td>'+esc(s.mun)+'/'+s.uf+'</td><td>'+esc(s.vendor)+'</td><td class="num"><span class="hbar"><i style="width:'+r.p+'%;background:'+gradCol(r.p,40,90,true)+'"></i></span><b>'+fmt(r.p,1)+'</b></td><td class="num">'+fmt(r.pa,1)+'</td><td class="num">'+fmt(r.pm,1)+'</td><td class="num">'+fmt(r.pu,1)+'</td><td class="num">'+fmt(r.pr,0)+'</td><td class="num">'+fmt(r.t,1)+'</td><td class="num">'+fmt(r.u,0)+'</td><td class="num">'+fmt(r.v,0)+'</td></tr>';}
+ rows.sort(function(a,b){return b.p-a.p;});CAP.all=rows;
+ if(!CAP.built){CAP.built=true;localMS($('cap-filters'),{regional:'Regional',prio:'Classificação',uf:'UF',mun:'Município',vendor:'Vendor',st:'Status'},CAP.f,function(k){var c={},r=capRows(k);for(var j=0;j<r.length;j++){var v=capVal(r[j],k);c[v]=(c[v]||0)+1;}return c;},function(){drawCapTbl();});}
+ drawCapTbl();
+}
+var CAP={f:{regional:{},prio:{},uf:{},mun:{},vendor:{},st:{}},all:[],built:false};
+function capVal(r,k){var s=D.sites[r.si];if(k==='st')return ST_NAME[D.ST[r.si*D.ND+DI]];if(k==='prio')return s.prio||'Sem prioridade';if(k==='mun')return s.mun+' ('+s.uf+')';return s[k]||'ND';}
+function capRows(except){var q=nk($('cap-q').value),out=[];for(var i=0;i<CAP.all.length;i++){var r=CAP.all[i],s=D.sites[r.si];if(q&&nk(s.id+' '+s.sid+' '+s.mun).indexOf(q)<0)continue;var ok=true;for(var k in CAP.f){if(k===except||!nsel(CAP.f[k]))continue;if(!CAP.f[k][capVal(r,k)]){ok=false;break;}}if(ok)out.push(r);}return out;}
+function drawCapTbl(){
+ var all=capRows(null),rows=all.slice(0,60),i;EXP.cap=rows;
+ $('cap-sub').textContent=fmt(all.length)+' sites no filtro · exibindo os '+rows.length+' mais carregados';
+ var t='<thead><tr><th>Site</th><th>Regional</th><th>Classif.</th><th>Município</th><th>Vendor</th><th class="num">PRB DL %</th><th class="num">Média janela</th><th class="num">Pico janela</th><th class="num">PRB UL %</th><th class="num">PRBs disp.</th><th class="num">TPUT DL Mbps</th><th class="num">Usuários</th><th class="num">Vol GB</th></tr></thead><tbody>';
+ for(i=0;i<rows.length;i++){var r=rows[i],s=D.sites[r.si];t+='<tr data-si="'+r.si+'"><td><b>'+esc(s.id)+'</b></td><td>'+esc(s.regional||'ND')+'</td><td>'+esc(s.prio&&s.prio!=='Sem prioridade'?s.prio:'—')+'</td><td>'+esc(s.mun)+'/'+s.uf+'</td><td>'+esc(s.vendor)+'</td><td class="num"><span class="hbar"><i style="width:'+r.p+'%;background:'+gradCol(r.p,40,90,true)+'"></i></span><b>'+fmt(r.p,1)+'</b></td><td class="num">'+fmt(r.pa,1)+'</td><td class="num">'+fmt(r.pm,1)+'</td><td class="num">'+fmt(r.pu,1)+'</td><td class="num">'+fmt(r.pr,0)+'</td><td class="num">'+fmt(r.t,1)+'</td><td class="num">'+fmt(r.u,0)+'</td><td class="num">'+fmt(r.v,0)+'</td></tr>';}
  $('cap-tbl').innerHTML=t+'</tbody>';$('cap-tbl').onclick=function(e){var tr=e.target.closest('tr[data-si]');if(tr)openSite(+tr.getAttribute('data-si'));};
+ var fe=$('cap-filters').querySelectorAll('.ms');for(i=0;i<fe.length;i++)if(fe[i]._lbl)fe[i]._lbl();
 }
 
 /* ═════════════ MAPA ═════════════ */
@@ -2001,6 +2012,8 @@ function bindUI(){
  $('o-exp').onclick=function(){exportSites((EXP.off||[]).map(function(x){return x.si;}),'ofensores_'+D.days[DI]+'.csv');};
  $('tx-exp').onclick=function(){exportSites((EXP.tx||[]).map(function(x){return x.si;}),'transporte_'+D.days[DI]+'.csv');};
  var txt;$('tx-q').oninput=function(){clearTimeout(txt);txt=setTimeout(function(){TX.page=0;drawTX();},180);};
+ var cpt;$('cap-q').oninput=function(){clearTimeout(cpt);cpt=setTimeout(drawCapTbl,180);};
+ $('cap-clear').onclick=function(){for(var k in CAP.f)CAP.f[k]={};$('cap-q').value='';drawCapTbl();};
  $('tx-clear').onclick=function(){for(var k in TX.f)TX.f[k]={};$('tx-q').value='';TX.page=0;drawTX();};
  $('cap-exp').onclick=function(){exportSites((EXP.cap||[]).map(function(x){return x.si;}),'capacidade_'+D.days[DI]+'.csv');};
  $('th-apply').onclick=applyTH;
