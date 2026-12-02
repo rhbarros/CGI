@@ -513,7 +513,7 @@ body.role-busca #pg-site{display:block!important;}
    <div class="th-grid" id="th-grid"></div>
    <div class="tools" style="margin-top:14px"><button class="upload-btn" id="th-apply" style="width:auto;margin:0">Aplicar regras</button><button class="rbtn" id="th-reset">Restaurar padrão</button></div>
    <div class="note" style="margin-top:8px">
-    Ordem de avaliação por site/dia: <b>Sem dados</b> → <b style="color:var(--down)">Fora do ar</b> (Disp abaixo do mínimo) → <b style="color:var(--idle)">Sem tráfego</b> (no ar, mas 0 usuários e 0 GB) → <b style="color:var(--crit)">Crítico</b> (qualquer KPI no corte crítico) → <b style="color:var(--warn)">Atenção</b> (qualquer KPI fora da meta T1) → <b style="color:var(--ok)">OK</b>.<br>
+    Ordem de avaliação por site/dia: <b>Sem dados</b> → <b style="color:var(--down)">Fora do ar</b> (Disp abaixo do mínimo) → <b style="color:var(--idle)">Sem tráfego</b> (no ar, mas 0 usuários e 0 GB) → <b style="color:var(--crit)">Crítico</b> (qualquer KPI no corte crítico) → <b style="color:var(--warn)">Atenção</b> (qualquer KPI fora da meta T1, <i>sonda TWAMP fora</i> ou <i>sem medição TWAMP no dia</i>) → <b style="color:var(--ok)">OK</b>.<br>Site sem contadores (Disp/ACC/DROP vazios) nunca fica OK: <b style="color:var(--down)">Fora do ar</b> se 0 PRB disponível ou sonda fora, senão <b style="color:var(--warn)">Atenção</b>.<br>
     Índice de saúde = média por site de OK 100 · Atenção 70 · Crítico 35 · Sem tráfego 10 · Fora do ar 0.
    </div>
   </div>
@@ -591,7 +591,7 @@ var ALIAS={
 };
 
 /* metas (defaults vindos da Table_KPI, SLA Follow Up 4G códigos 17–26) */
-var TH_DEF={dispDown:1,dispCrit:95,dispWarn:99.9,accWarn:98.5,accCrit:96,dropWarn:1,dropCrit:3,useTx:1,txCrit:0,plWarn:1,plCrit:5,useLat:0,useAccf:0,latWarn:80,latCrit:300,idleOn:1,prbWarn:70,prbCrit:85,t2:95};
+var TH_DEF={dispDown:1,dispCrit:95,dispWarn:99.9,accWarn:98.5,accCrit:96,dropWarn:1,dropCrit:3,useTx:1,txCrit:0,plWarn:1,plCrit:5,useLat:0,useAccf:0,latWarn:80,latCrit:300,idleOn:1,noCnt:1,prbWarn:70,prbCrit:85,t2:95};
 var TH_META=[
  {k:'dispDown',l:'Fora do ar — Disponibilidade abaixo de',u:'%',src:'Regra operacional (dia inteiro parado)',s:'sug'},
  {k:'dispCrit',l:'Disponibilidade crítica abaixo de',u:'%',src:'Sugerido',s:'sug'},
@@ -611,7 +611,8 @@ var TH_META=[
  {k:'txCrit',l:'Transporte pode levar o site a Crítico',u:'bool',src:'Desligado: transporte gera no máximo Atenção (não há meta na Table_KPI)',s:'sug'},
  {k:'useLat',l:'Incluir latência no status',u:'bool',src:'Desligado: sites satélite têm latência alta por natureza',s:'sug'},
  {k:'useAccf',l:'Incluir ACC FLOW (5G) no status',u:'bool',src:'Usa os mesmos limites do ACC; Table_KPI não traz meta 5G com valor',s:'sug'},
- {k:'idleOn',l:'Detectar "Sem tráfego" (célula dormindo)',u:'bool',src:'No ar com 0 usuários e 0 GB',s:'sug'}
+ {k:'idleOn',l:'Detectar "Sem tráfego" (célula dormindo)',u:'bool',src:'No ar com 0 usuários e 0 GB',s:'sug'},
+ {k:'noCnt',l:'Site sem contadores de KPI não fica OK',u:'bool',src:'Disp/ACC/DROP vazios: Fora do ar se 0 PRB disponível ou sonda TWAMP fora; senão Atenção',s:'sug'}
 ];
 var REF_KPI=[
  ['17','ACC_ERRC Target 1','4G','>=','98,5','ACC_ERRC'],['18','ACC_ERAB_INI Target 1','4G','>','98,5','ACC_ERAB_INI'],['19','DROP_ERAB Target 1','4G','<=','1','TQC_LT'],['20','INTRA_FREQ_HO_SUCC_OUT Target 1','4G','>','95','INTRA_FREQ_HO_SUCC_OUT'],['21','INTER_FREQ_HO_SUCC_OUT Target 1','4G','>','93','INTER_FREQ_HO_SUCC_OUT (SLA Annex)'],
@@ -939,25 +940,36 @@ function evalStatus(o){
  if(d===d&&d<TH.dispDown)return ST_DOWN;
  if(TH.idleOn){var u=A.usr[o],v=A.vol[o];if((u===0||(u!==u&&D.hasCol.usr))&&(v===0||(v!==v&&D.hasCol.vol))&&(u===0||v===0))return ST_IDLE;}
  var lv=0,x;
+ if(noCounters(o)){if(A.prba[o]===0||A.dtw[o]===0)return ST_DOWN;lv=1;} // linha sem Disp/ACC/DROP: não pode ficar OK
  if(d===d){if(d<TH.dispCrit)lv=2;else if(d<TH.dispWarn)lv=1;}
  x=A.acc[o];if(x===x){if(x<TH.accCrit)lv=2;else if(x<TH.accWarn&&lv<1)lv=1;}
  x=A.drop[o];if(x===x){if(x>TH.dropCrit)lv=2;else if(x>TH.dropWarn&&lv<1)lv=1;}
  if(TH.useAccf){x=A.accf[o];if(x===x){if(x<TH.accCrit)lv=2;else if(x<TH.accWarn&&lv<1)lv=1;}}
  if(TH.useTx){x=A.ploss[o];if(x===x){if(x>TH.plCrit&&TH.txCrit)lv=2;else if(x>TH.plWarn&&lv<1)lv=1;}}
+ if(TH.useTx){var g=txGap(o);if(g===2&&TH.txCrit)lv=2;else if(g&&lv<1)lv=1;} // sonda fora / sem medição no dia: no mínimo Atenção
  if(TH.useLat){x=A.lat[o];if(x===x){if(x>TH.latCrit&&TH.txCrit)lv=2;else if(x>TH.latWarn&&lv<1)lv=1;}}
  return lv===2?ST_CRIT:(lv===1?ST_WARN:ST_OK);
 }
-function computeStatus(){var N=D.NS*D.ND;for(var o=0;o<N;o++)D.ST[o]=evalStatus(o);}
+/* site sem contadores: linha de KPI existe, mas Disp/ACC/DROP (e FLOW 5G) vazios */
+function noCounters(o){var A=D.A;return TH.noCnt&&A.disp[o]!==A.disp[o]&&A.acc[o]!==A.acc[o]&&A.drop[o]!==A.drop[o]&&A.accf[o]!==A.accf[o];}
+/* lacuna de transporte no dia: 2 = sonda fora (DISP_TWAMP 0) · 1 = sem medição (site tem TWAMP, o dia tem medições, mas não este site) · 0 = ok */
+function txGap(o){var A=D.A;if(A.dtw[o]===0)return 2;if(A.ploss[o]===A.ploss[o]||!D.TWS)return 0;var si=Math.floor(o/D.ND),di=o-si*D.ND;return (D.TWS[si]&&D.TWD[di])?1:0;}
+function computeStatus(){var N=D.NS*D.ND,o,si,di;
+ D.TWS=new Uint8Array(D.NS);D.TWD=new Uint8Array(D.ND);
+ for(si=0;si<D.NS;si++)for(di=0;di<D.ND;di++){o=si*D.ND+di;if(D.A.dtw[o]===D.A.dtw[o]||D.A.ploss[o]===D.A.ploss[o]){D.TWS[si]=1;D.TWD[di]=1;}}
+ for(o=0;o<N;o++)D.ST[o]=evalStatus(o);}
 function reasons(o){
  var A=D.A,r=[],x;var st=D.ST[o];
  if(st===ST_ND)return [{t:'sem dados',c:'nd'}];
- if(st===ST_DOWN)return [{t:'Disp '+fmt(A.disp[o],1)+'%',c:'down'}];
+ if(st===ST_DOWN){if(A.disp[o]!==A.disp[o])return [{t:'Sem contadores'+(A.prba[o]===0?' · 0 PRB':'')+(A.dtw[o]===0?' · sonda fora':''),c:'down'}];return [{t:'Disp '+fmt(A.disp[o],1)+'%',c:'down'}];}
  if(st===ST_IDLE)return [{t:'0 usuários / 0 GB',c:'idle'}];
  x=A.disp[o];if(x===x&&x<TH.dispWarn)r.push({t:'Disp '+fmt(x,2)+'%',c:x<TH.dispCrit?'crit':'warn'});
  x=A.acc[o];if(x===x&&x<TH.accWarn)r.push({t:'ACC '+fmt(x,2)+'%',c:x<TH.accCrit?'crit':'warn'});
  if(TH.useAccf){x=A.accf[o];if(x===x&&x<TH.accWarn)r.push({t:'FLOW '+fmt(x,2)+'%',c:x<TH.accCrit?'crit':'warn'});}
  x=A.drop[o];if(x===x&&x>TH.dropWarn)r.push({t:'DROP '+fmt(x,2)+'%',c:x>TH.dropCrit?'crit':'warn'});
+ if(noCounters(o))r.push({t:'Sem contadores KPI',c:'warn'});
  if(TH.useTx){x=A.ploss[o];if(x===x&&x>TH.plWarn)r.push({t:'PLoss '+fmt(x,1)+'%',c:x>TH.plCrit?'crit':'warn'});}
+ if(TH.useTx){var g=txGap(o);if(g)r.push({t:g===2?'Sonda TWAMP fora':'Sem medição TWAMP',c:(g===2&&TH.txCrit)?'crit':'warn'});}
  if(TH.useLat){x=A.lat[o];if(x===x&&x>TH.latWarn)r.push({t:'Lat '+fmt(x,0)+'ms',c:x>TH.latCrit?'crit':'warn'});}
  return r;
 }
