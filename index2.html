@@ -6263,7 +6263,9 @@ function stHget(t){
   return { cols: cols.map((c) => c.n), rows };
 }
 const stNum = (v) => { const n = parseFloat(String(v).replace(",", ".")); return isNaN(n) ? null : n; };
-const stVswr = (v) => { const n = stNum(v); if (n == null) return null; return n >= 50 ? n / 100 : n; };
+// vswrValue do RfPort = perda de retorno em dB (o nó entrega em décimos: 185 = 18,5 dB). ≥ 15 dB = bom.
+const stVswr = (v) => { const n = stNum(v); if (n == null) return null; return n > 60 ? n / 10 : n; };
+const stRl2Vswr = (rl) => { const g = Math.pow(10, -rl / 20); return (1 + g) / (1 - g); };
 function stParse(txt, cmds){
   const S = stSections(txt, cmds), g = (re) => { const k = Object.keys(S).find((x) => re.test(x)); return k ? S[k] : ""; };
   const alt = stAlt(g(/^alt$/));
@@ -6272,7 +6274,7 @@ function stParse(txt, cmds){
     const mo = r[k[0]], vk = k.find((x) => /vswr/i.test(x)), fk = k.find((x) => /dlfreq/i.test(x));
     const vs = vk ? stVswr(r[vk]) : null, f = fk ? stNum(r[fk]) : null;
     return { mo, port: (mo.match(/RfPort=(\w+)/i) || [])[1] || "", fru: (mo.match(/FieldReplaceableUnit=([^,]+)/i) || [])[1] || mo, vswrRaw: vk ? r[vk] : "", vswr: vs, freq: f == null ? (fk ? r[fk] : "") : (f > 100000 ? (f / 1000).toFixed(1) + " MHz" : f > 1000 ? f + " MHz?" : String(f)),
-      st: vs == null ? "na" : vs > 2 ? "fora" : vs > 1.5 ? "at" : "ok" }; });
+      st: vs == null ? "na" : vs >= 15 ? "ok" : vs >= 10 ? "at" : "fora" }; });
   const ret = stHget(g(/^hget antennaunitgroup/i)).rows.map((r) => { const k = Object.keys(r), v = (re) => { const x = k.find((y) => re.test(y)); return x ? r[x] : ""; };
     const tilt = stNum(v(/electrical/i)), mx = stNum(v(/maxTilt/i)), mn = stNum(v(/minTilt/i)), op = v(/operationalState/i), cal = v(/calibrationStatus/i);
     const bad = /DISABLED/i.test(op), warn = cal && !/^(OK|CALIBRATED|1)/i.test(cal) && !/^\d+\s*\(OK|CALIBRATED/i.test(cal);
@@ -6284,7 +6286,7 @@ function stParse(txt, cmds){
   if (fora.length) why.push(`${fora.length} célula(s) fora do ar`);
   if (bloq.length) why.push(`${bloq.length} célula(s) bloqueada(s)`);
   if (cnt.C) why.push(`${cnt.C} alarme(s) crítico(s)`); if (cnt.M) why.push(`${cnt.M} alarme(s) maior(es)`); if (cnt.m) why.push(`${cnt.m} alarme(s) menor(es)`);
-  const rfBad = rf.filter((x) => x.st === "fora" || x.st === "at"); if (rfBad.length) why.push(`${rfBad.length} porta(s) de RF com VSWR alto`);
+  const rfBad = rf.filter((x) => x.st === "fora" || x.st === "at"); if (rfBad.length) why.push(`${rfBad.length} porta(s) de RF com VSWR abaixo de 15 dB`);
   const retBad = ret.filter((x) => x.st !== "ok"); if (retBad.length) why.push(`${retBad.length} RET com problema`);
   const level = fora.length || cnt.C ? "falha" : why.length ? "atencao" : "ok";
   return { S, alt, cells, rf, ret, raw, cnt, why, level };
@@ -6371,8 +6373,8 @@ function stBody(R){
   h += R.cells.length ? tb(["Célula", "Tipo", "Situação", "Adm (bloqueio)", "Operação"], R.cells.map((c) => `<tr><td class="mono"><b>${escH(c.name)}</b></td><td>${escH(c.typ)}</td><td>${stPill(c.st, c.st === "ok" ? "No ar" : c.st === "bloq" ? "Bloqueada" : "Fora")}</td><td>${escH(c.adm)}</td><td>${escH(c.op)}</td></tr>`)) : `<div class="note">Sem células na saída.</div>`;
   // RF
   if (R.rf.length || R.cmds.some((c) => /rfPort/i.test(c))) {
-    h += `<h3 class="sth">📡 Portas de RF — VSWR e frequência</h3><div class="note" style="margin:-2px 0 8px">VSWR mede a energia que volta da antena: até 1,5 está bom; acima de 1,5 merece atenção; acima de 2,0 indica problema (conector, jumper ou antena).</div>`;
-    h += R.rf.length ? tb(["Rádio (FRU)", "Porta", "VSWR", "Situação", "Freq. DL"], R.rf.map((x) => `<tr><td class="mono">${escH(x.fru)}</td><td>${escH(x.port)}</td><td class="mono">${x.vswr == null ? escH(x.vswrRaw || "—") : x.vswr.toFixed(2)}</td><td>${stPill(x.st, x.st === "ok" ? "OK" : x.st === "at" ? "Atenção" : x.st === "fora" ? "Alto" : "sem valor")}</td><td class="mono">${escH(x.freq || "—")}</td></tr>`)) : `<div class="note">Sem portas de RF na saída.</div>`;
+    h += `<h3 class="sth">📡 Portas de RF — VSWR e frequência</h3><div class="note" style="margin:-2px 0 8px">O VSWR do RfPort vem como <b>perda de retorno em dB</b> (quanto maior, melhor: menos energia volta da antena). <b>15 dB ou mais = Bom</b>; entre 10 e 15 dB = Atenção; abaixo de 10 dB = Ruim (conector, jumper ou antena com problema). Entre parênteses, a relação VSWR equivalente.</div>`;
+    h += R.rf.length ? tb(["Rádio (FRU)", "Porta", "VSWR (perda de retorno)", "Situação", "Freq. DL"], R.rf.map((x) => `<tr><td class="mono">${escH(x.fru)}</td><td>${escH(x.port)}</td><td class="mono">${x.vswr == null ? escH(x.vswrRaw || "—") : `<b>${x.vswr.toFixed(1)} dB</b> <span class="note">(${stRl2Vswr(x.vswr).toFixed(2)}:1)</span>`}</td><td>${stPill(x.st, x.st === "ok" ? "Bom" : x.st === "at" ? "Atenção" : x.st === "fora" ? "Ruim" : "sem valor")}</td><td class="mono">${escH(x.freq || "—")}</td></tr>`)) : `<div class="note">Sem portas de RF na saída.</div>`;
   }
   if (R.ret.length || R.cmds.some((c) => /RetSubUnit/i.test(c))) {
     h += `<h3 class="sth">🎚️ RET (tilt elétrico)</h3><div class="note" style="margin:-2px 0 8px">Tilt atual e limites da antena; <b>operationalState</b> DISABLED = RET sem comunicação; calibração diferente de OK = tilt pode não estar correto.</div>`;
@@ -6421,7 +6423,7 @@ function stText(R){
   let t = `STATUS DO SITE ${R.node} — ${L[0].toUpperCase()}\n${R.at.toLocaleString("pt-BR")} · ${R.srv}\n${R.why.length ? R.why.join(" · ") : "Células no ar, sem alarmes ativos."}\n\n`;
   t += `CÉLULAS: ${R.cells.filter((c) => c.st === "ok").length}/${R.cells.length} no ar\n` + R.cells.filter((c) => c.st !== "ok").map((c) => `  - ${c.name}: ${c.st === "bloq" ? "BLOQUEADA" : "FORA DO AR"}\n`).join("");
   t += `\nALARMES ATIVOS (alt): ${A.length ? A.length : "nenhum"}\n` + A.map((a) => `  - [${ST_SEV[a.s] ? ST_SEV[a.s][0] : a.s}] ${a.p} — ${a.mo}\n    ${stAlmExp(a.p + " " + a.mo)}\n`).join("");
-  const rb = R.rf.filter((x) => x.st === "at" || x.st === "fora"); if (R.rf.length) t += `\nVSWR: ${rb.length ? rb.map((x) => `${x.fru} porta ${x.port} = ${x.vswr.toFixed(2)}`).join("; ") : "todas as portas OK (≤ 1,5)"}\n`;
+  const rb = R.rf.filter((x) => x.st === "at" || x.st === "fora"); if (R.rf.length) t += `\nVSWR (perda de retorno): ${rb.length ? rb.map((x) => `${x.fru} porta ${x.port} = ${x.vswr.toFixed(1)} dB`).join("; ") + " (bom é 15 dB ou mais)" : "todas as portas boas (15 dB ou mais)"}\n`;
   if (R.ret.length) t += `RET: ${R.ret.map((x) => `${x.label || x.mo.split(",").pop()} ${x.tilt}${x.st !== "ok" ? " (" + x.op + "/" + x.cal + ")" : ""}`).join("; ")}\n`;
   return t;
 }
