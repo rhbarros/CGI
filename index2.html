@@ -6323,9 +6323,10 @@ function stParse(txt, cmds){
   const alt = stAlt(g(/^alt$/));
   const cells = stCells(g(/^st cell$/)).concat(stCells(g(/^st nrcell$/)));
   const rf = stHget(g(/^hget rfport/i)).rows.map((r) => { const k = Object.keys(r);
-    const mo = r[k[0]], vk = k.find((x) => /vswr/i.test(x)), fk = k.find((x) => /dlfreq/i.test(x));
+    const mo = r[k[0]], vk = k.find((x) => /returnLoss/i.test(x)) || k.find((x) => /vswr/i.test(x)), fk = k.find((x) => /dlfreq/i.test(x));
+    const fr = fk ? String(r[fk]).match(/^(\d+)\s*-\s*(\d+)\s*(KHz)?/i) : null;
     const vs = vk ? stVswr(r[vk]) : null, f = fk ? stNum(r[fk]) : null;
-    return { mo, port: (mo.match(/RfPort=(\w+)/i) || [])[1] || "", fru: (mo.match(/FieldReplaceableUnit=([^,]+)/i) || [])[1] || mo, vswrRaw: vk ? r[vk] : "", vswr: vs, freq: f == null ? (fk ? r[fk] : "") : (f > 100000 ? (f / 1000).toFixed(1) + " MHz" : f > 1000 ? f + " MHz?" : String(f)),
+    return { mo, port: (mo.match(/RfPort=(\w+)/i) || [])[1] || "", fru: (mo.match(/FieldReplaceableUnit=([^,]+)/i) || [])[1] || mo, vswrRaw: vk ? r[vk] : "", vswr: vs, freq: fr ? `${(+fr[1] / 1000).toFixed(0)}–${(+fr[2] / 1000).toFixed(0)} MHz` : f == null ? (fk ? r[fk] : "") : (f > 100000 ? (f / 1000).toFixed(1) + " MHz" : f > 1000 ? f + " MHz?" : String(f)),
       st: vs == null ? "na" : vs >= 15 ? "ok" : "fora" }; });
   const ret = stHget(g(/^hget antennaunitgroup/i)).rows.map((r) => { const k = Object.keys(r), v = (re) => { const x = k.find((y) => re.test(y)); return x ? r[x] : ""; };
     const tilt = stNum(v(/electrical/i)), mx = stNum(v(/maxTilt/i)), mn = stNum(v(/minTilt/i)), op = v(/operationalState/i), cal = v(/calibrationStatus/i);
