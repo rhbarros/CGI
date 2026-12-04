@@ -5301,7 +5301,7 @@ async function sftpGet(v){
 // ---------- ao conectar num servidor 3G/4G/5G: lista os nós da gerência (cmedit, só leitura) e acrescenta os que faltam na lista ----------
 // Os nós e IPs novos ficam neste navegador (valem para a aba 07 e o Status do site). "Baixar nós novos" gera o JSON no formato do nos_servidor.json.
 const SYNCK = OSK + ":nodeSync";
-const SYNC_CMD = `for PY in python3 python python2 /usr/bin/python2.7 /opt/rh/python27/root/usr/bin/python; do command -v $PY >/dev/null 2>&1 && $PY -c "import enmscripting" >/dev/null 2>&1 && break; PY=""; done; if [ -z "$PY" ]; then echo "__ND__ SEM_EN""MSCRIPTING $(hostname)"; else $PY -c "import sys,enmscripting as e;s=e.open();t=s.terminal();[sys.stdout.write('__ND__ '+str(l)+chr(10)) for c in ('cmedit get * ComConnectivityInformation.ipAddress','cmedit get * CppConnectivityInformation.ipAddress') for l in t.execute(c).get_output()];e.close(s)" 2>&1 | tail -n 200000; fi`;
+const SYNC_CMD = `if type enm >/dev/null 2>&1; then for MOC in ComConnectivityInformation CppConnectivityInformation; do enm "cmedit get * $MOC.ipAddress" 2>&1 | sed 's/^/__ND__ /'; done; else for PY in python3 python python2 /usr/bin/python2.7; do command -v $PY >/dev/null 2>&1 && $PY -c "import enmscripting" >/dev/null 2>&1 && break; PY=""; done; if [ -z "$PY" ]; then echo "__ND__ SEM_EN""MSCRIPTING $(hostname)"; else $PY -c "import sys,enmscripting as e;s=e.open();t=s.terminal();[sys.stdout.write('__ND__ '+str(l)+chr(10)) for c in ('cmedit get * ComConnectivityInformation.ipAddress','cmedit get * CppConnectivityInformation.ipAddress') for l in t.execute(c).get_output()];e.close(s)" 2>&1 | tail -n 200000; fi; fi`;
 function syncLoad(){ try { return JSON.parse(localStorage.getItem(SYNCK) || "{}"); } catch (e) { return {}; } }
 async function syncNodes(s){
   if (!s || !s.host || is2g(s)) return;
@@ -5321,7 +5321,7 @@ async function syncNodes(s){
   });
   const names = Object.keys(found);
   const _o = String(out || "").replace(/\r/g, ""); if (/(^|\n)__ND__ SEM_ENMSCRIPTING/.test(_o)) { const h = (_o.match(/(?:^|\n)__ND__ SEM_ENMSCRIPTING\s*(\S*)/) || [])[1] || "";
-    log(`${s.name}: este servidor (${h || "AMOS"}) não tem a biblioteca enmscripting da ENM — a lista de nós não foi conferida. Nada mais foi afetado.`, "er"); return; }
+    log(`${s.name}: este servidor (${h || "AMOS"}) não tem o comando enm nem a biblioteca enmscripting — a lista de nós não foi conferida. Nada mais foi afetado.`, "er"); return; }
   if (!names.length) { const tail = String(out || "").replace(/__ND__ /g, "").trim().split("\n").slice(-3).join(" ").slice(0, 300);
     log(`${s.name}: a gerência não devolveu a lista de nós${tail ? ` (${tail})` : ""}.`, "er"); return; }
   const W = where(), add = {}, ipAdd = {};
