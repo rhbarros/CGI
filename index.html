@@ -1479,7 +1479,7 @@ function plotMapCoords(){
     }
     var icon=L.divIcon({className:'',html:'<div style="font-size:26px;line-height:26px;filter:drop-shadow(0 1px 3px rgba(0,0,0,.8));">📍</div>'+(r.pairs.length>1?'<div style="position:absolute;top:-4px;left:20px;background:#ef4444;color:#fff;font:700 10px DM Mono,monospace;border-radius:8px;padding:0 5px;">'+n+'</div>':''),iconSize:[26,26],iconAnchor:[13,26],popupAnchor:[0,-24]});
     var m=L.marker([pt.lat,pt.lon],{icon:icon,zIndexOffset:1000});
-    m.bindPopup('<div style="font-family:DM Mono,monospace;font-size:11px;"><b>Ponto '+n+'</b><br>Lat: '+pt.lat.toFixed(6)+'<br>Lon: '+pt.lon.toFixed(6)+nearHtml+'</div>');
+    m.bindPopup('<div style="font-family:DM Mono,monospace;font-size:11px;"><b>Ponto '+n+'</b><br>Lat: '+pt.lat.toFixed(6)+'<br>Lon: '+pt.lon.toFixed(6)+nearHtml+gmapsLinks(pt.lat,pt.lon)+'</div>');
     m.addTo(_coordLayer);
     pts.push([pt.lat,pt.lon]);
   });
@@ -4312,6 +4312,13 @@ function pciPlanXlsx(){
   var wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(out),'PCI_PLANEJADO');
   XLSX.writeFile(wb,(PCIPLAN.nome||'sites_novos')+'_PCI.xlsx');
 }
+// Links Google Maps / Street View para uma coordenada (pontos plotados e sites novos)
+function gmapsLinks(lat,lon){
+  var la=(+lat).toFixed(6),lo=(+lon).toFixed(6),st='flex:1;text-align:center;text-decoration:none;background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.35);color:#10b981;font:700 10px \'DM Mono\',monospace;padding:5px 6px;border-radius:6px;white-space:nowrap;';
+  return '<div style="display:flex;gap:6px;margin-top:8px;">'+
+    '<a href="https://www.google.com/maps/search/?api=1&query='+la+','+lo+'" target="_blank" rel="noopener" style="'+st+'" title="Abrir a coordenada no Google Maps">🗺️ Google Maps</a>'+
+    '<a href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint='+la+','+lo+'" target="_blank" rel="noopener" style="'+st+'" title="Street View no ponto">🚶 Street View</a></div>';
+}
 function pciPlanMap(){
   var R=PCIPLAN.res,map=_mapState.map;if(!R)return;
   if(!map){document.getElementById('pci-msg').textContent='Abra o mapa (Filtrar) antes de mostrar os sites novos.';return;}
@@ -4320,7 +4327,7 @@ function pciPlanMap(){
   for(var i=0;i<R.length;i++){var x=R[i];if(!x.co||x.err)continue;var k=x.site;(by[k]||(by[k]={co:x.co,c:[]})).c.push(x);}
   for(var k2 in by){var g=by[k2],lbl=g.c.map(function(x){return x.tec+' '+x.freq+' '+(x.cel||x.set)+': '+(x.tec==='5G'?'NRPCI ':'PCI ')+x.pci+' · RACH '+x.rach+' · TAC '+x.tac;}).join('<br>');
     L.marker([g.co.lat,g.co.lon],{icon:L.divIcon({className:'',html:'<div style="background:#f59e0b;color:#000;font:700 10px \'DM Mono\',monospace;padding:2px 6px;border-radius:10px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.5);">🆕 '+escXml(k2)+' · '+g.c.map(function(x){return x.pci;}).join('/')+'</div>',iconSize:null})})
-      .bindPopup('<b>'+escXml(k2)+'</b> (site novo)<br>'+lbl).addTo(PCIPLAN.layer);b.push([g.co.lat,g.co.lon]);}
+      .bindPopup('<b>'+escXml(k2)+'</b> (site novo)<br>'+lbl+gmapsLinks(g.co.lat,g.co.lon)).addTo(PCIPLAN.layer);b.push([g.co.lat,g.co.lon]);}
   PCIPLAN.layer.addTo(map);if(b.length)map.fitBounds(b,{maxZoom:14,padding:[40,40]});
 }
 // ── Popup ──────────────────────────────────────────────────────────────────
