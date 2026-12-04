@@ -6214,7 +6214,7 @@ const ST_CMDS = {
   "5G": ["st nrcell", "run /home/shared/T3578033/USERS_NSA_SA.mos", "alt"]
 };
 const ST_LANE = 8, STK = OSK + ":st";
-const ST = { node: "", tech: "auto", busy: false, job: null, res: null, prev: null, err: "", prog: "", ask: null, auto: 0, timer: null, srv: -1 };
+const ST = { via: "auto", node: "", tech: "auto", busy: false, job: null, res: null, prev: null, err: "", prog: "", ask: null, auto: 0, timer: null, srv: -1 };
 try { const o = JSON.parse(localStorage.getItem(STK) || "{}"); ST.auto = +o.auto || 0; ST.tech = o.tech || "auto"; } catch (e) {}
 const stSave = () => { try { localStorage.setItem(STK, JSON.stringify({ auto: ST.auto, tech: ST.tech })); } catch (e) {} };
 
@@ -6371,8 +6371,13 @@ function stCmdList(){
   const t = stTechs(); if (t.length === 1) return ST_CMDS[t[0]].slice();
   return ["alt", "st cell", "st nrcell", ST_CMDS["4G"][2], ST_CMDS["4G"][3], ST_CMDS["4G"][4], ST_CMDS["5G"][1], "sts"];
 }
+// mesma forma de acesso da aba 07: se a aba da 07 com este nó (ou a aba ativa) acessa pelo IP a partir de um servidor, o status faz igual
+function stTab07(){ const n = ST.node.toUpperCase(); try { return TABS.find((t) => t.node && String(t.node).toUpperCase() === n) || T(); } catch (e) { return null; } }
+function stVia(){ if (ST.via === "nome") return ""; if (ST.via && ST.via !== "auto") return ST.via; const t = stTab07(); return t && t.via ? t.via : ""; }
 function stServer(){
-  const n = ST.node.toUpperCase(); let w = ""; try { const W = where(); w = W[n] || (CGI.map && cgiFind(n) ? W[cgiFind(n).node] : "") || ""; } catch (e) {}
+  const n = ST.node.toUpperCase(); let w = "";
+  const via = stVia(); if (via && ST.srv < 0) { const vi = servers.findIndex((s) => s.host && !is2g(s) && String(s.name).toUpperCase() === String(via).toUpperCase()); if (vi >= 0) return vi; }
+  if (ST.srv < 0) { const t = stTab07(); if (t && t.node && String(t.node).toUpperCase() === n && servers[t.srv] && servers[t.srv].host && !is2g(servers[t.srv])) return t.srv; } try { const W = where(); w = W[n] || (CGI.map && cgiFind(n) ? W[cgiFind(n).node] : "") || ""; } catch (e) {}
   let i = w ? servers.findIndex((s) => s.host && !is2g(s) && String(s.name).toUpperCase() === String(w).toUpperCase()) : -1;
   if (ST.srv >= 0 && servers[ST.srv] && servers[ST.srv].host) i = ST.srv;
   if (i < 0) { const t = T(); if (t && servers[t.srv] && servers[t.srv].host && !is2g(servers[t.srv])) i = t.srv; }
@@ -6389,8 +6394,11 @@ async function stRun(){
   if (!SS.some((x) => x.key === keyOf(s) && x.logged)) { ST.err = `Faça o login no ${s.name} na aba 07 · Executar no OSS (o status usa a mesma sessão).`; return stDraw(); }
   const cmds = ["lt all"].concat(stCmdList());
   const body = Object.assign({ node: md || ST.node, cmds: cmds.slice(), confirmWrites: true }  /* sempre carrega as MOs; o helper pula se já carregou nesta sessão */, nodeCreds(md || ST.node), nodeOpts(), { server: keyOf(s), lane: ST_LANE, keepOpen: true });
+  const via = stVia(); let how = "pelo nome";
+  if (via && !md) { const N = ST.node.toUpperCase(); let ip = NODE_IP[N]; if (!ip && CGI.map && cgiFind(N)) ip = NODE_IP[String(cgiFind(N).node).toUpperCase()];
+    if (ip) { body.openCmd = `amos ${ip}`; body.switchCmd = `!amos ${ip}`; how = `pelo IP ${ip}`; } }
   ST.busy = true; ST.err = ""; ST.prog = `Lendo ${ST.node} no ${s.name}…`; ST.ask = null; ST.srvName = s.name; ST.cmds = cmds; stDraw();
-  log(`[Status do site] ${ST.node} (${s.name}): ${cmds.join(" ; ")}`, "cmd");
+  log(`[Status do site] ${ST.node} (${s.name}, ${how}): ${cmds.join(" ; ")}`, "cmd"); ST.prog = `Lendo ${ST.node} no ${s.name} (${how})…`;
   try {
     const r = await call("/job", body); if (!r.ok) throw new Error(r.erro || "não iniciou");
     ST.job = r.id; let j, since = 0;
@@ -6476,6 +6484,7 @@ function stDraw(){
       <label class="note" style="display:flex;flex-direction:column;gap:3px">Nó<input id="stNode" value="${escH(ST.node)}" placeholder="4G-RUTA92" style="min-width:180px" list="ossNodes"></label>
       <label class="note" style="display:flex;flex-direction:column;gap:3px">Tecnologia<select id="stTech">${["auto", "4G", "5G", "4G+5G"].map((x) => `<option value="${x}"${ST.tech === x ? " selected" : ""}>${x === "auto" ? "Automático (pelo nome)" : x}</option>`).join("")}</select></label>
       <label class="note" style="display:flex;flex-direction:column;gap:3px">Servidor<select id="stSrv"><option value="-1">Automático</option>${sv}</select></label>
+      <label class="note" style="display:flex;flex-direction:column;gap:3px">Acesso<select id="stVia"><option value="auto"${ST.via === "auto" ? " selected" : ""}>Igual à aba 07${stVia() ? ` (IP via ${escH(stVia())})` : " (pelo nome)"}</option><option value="nome"${ST.via === "nome" ? " selected" : ""}>Pelo nome</option>${servers.filter((s) => s.host && !is2g(s)).map((s) => `<option value="${escH(s.name)}"${ST.via === s.name ? " selected" : ""}>Pelo IP a partir do ${escH(s.name)}</option>`).join("")}</select></label>
       <label class="note" style="display:flex;flex-direction:column;gap:3px">Atualizar sozinho<select id="stAuto">${[0, 2, 5, 10].map((x) => `<option value="${x}"${ST.auto === x ? " selected" : ""}>${x ? `a cada ${x} min` : "Desligado"}</option>`).join("")}</select></label>
       <button class="btn primary" id="stGo"${ST.busy ? " disabled" : ""}>${ST.busy ? "Lendo…" : "▶ Ler status"}</button>
       ${ST.busy ? `<button class="btn" id="stStop">Parar</button>` : ""}
@@ -6488,6 +6497,7 @@ function stDraw(){
   if ($("stStop")) $("stStop").onclick = () => ST.job && call("/job/stop", { id: ST.job });
   $("stTech").onchange = (e) => { ST.tech = e.target.value; stSave(); stDraw(); };
   $("stSrv").onchange = (e) => { ST.srv = +e.target.value; };
+  $("stVia").onchange = (e) => { ST.via = e.target.value; };
   $("stAuto").onchange = (e) => { ST.auto = +e.target.value; stSave(); stSchedule(); };
   $("stNode").onchange = (e) => { ST.node = e.target.value.trim(); stDraw(); };
   $("stNode").onkeydown = (e) => { if (e.key === "Enter") { ST.node = e.target.value.trim(); stRun(); } };
