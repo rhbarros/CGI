@@ -6314,6 +6314,14 @@ function stHget(t){
   }
   return { cols: cols.map((c) => c.n), rows };
 }
+// tabela "de pontos" dos scripts LTE_USERS.py / USERS_NSA_SA: ". Célula . PCI . ... ."
+function stDots(t){
+  const L = String(t || "").split("\n").map((x) => x.trim()).filter((x) => /^\.\s.*\s\.$/.test(x) && /[A-Za-z0-9]/.test(x));
+  if (!L.length) return { cols: [], rows: [] };
+  const sp = (x) => x.replace(/^\.\s*|\s*\.$/g, "").split(/\s+\.\s+/).map((v) => v.trim());
+  const cols = sp(L[0]), rows = L.slice(1).map(sp).filter((r) => r.length === cols.length);
+  return { cols, rows };
+}
 const stNum = (v) => { const n = parseFloat(String(v).replace(",", ".")); return isNaN(n) ? null : n; };
 // vswrValue do RfPort = perda de retorno em dB (o nó entrega em décimos: 185 = 18,5 dB). ≥ 15 dB = bom.
 const stVswr = (v) => { const n = stNum(v); if (n == null) return null; return n > 60 ? n / 10 : n; };
@@ -6330,7 +6338,7 @@ function stParse(txt, cmds){
       st: vs == null ? "na" : vs >= 15 ? "ok" : "fora" }; });
   const ret = stHget(g(/^hget antennaunitgroup/i)).rows.map((r) => { const k = Object.keys(r), v = (re) => { const x = k.find((y) => re.test(y)); return x ? r[x] : ""; };
     const tilt = stNum(v(/electrical/i)), mx = stNum(v(/maxTilt/i)), mn = stNum(v(/minTilt/i)), op = v(/operationalState/i), cal = v(/calibrationStatus/i);
-    const bad = /DISABLED/i.test(op), warn = cal && !/^(OK|CALIBRATED|1)/i.test(cal) && !/^\d+\s*\(OK|CALIBRATED/i.test(cal);
+    const bad = /DISABLED/i.test(op), warn = /NOT|FAIL|ERROR|REQUIRED|UNCALIB/i.test(cal || "");
     return { mo: r[k[0]], label: v(/userLabel/i), model: v(/iuantAntennaModelNumber/i), tilt: tilt == null ? v(/electrical/i) : (tilt / 10).toFixed(1) + "°", max: mx == null ? "" : (mx / 10).toFixed(1) + "°", min: mn == null ? "" : (mn / 10).toFixed(1) + "°", op, cal, st: bad ? "fora" : warn ? "at" : "ok" }; });
   const raw = { lteUsers: g(/LTE_USERS/i), nrUsers: g(/USERS_NSA_SA/i), sts: g(/^sts$/) };
   // veredito
@@ -6414,33 +6422,39 @@ function stBody(R){
     <span class="note">${escH(R.srv)} · ${R.at.toLocaleString("pt-BR")}</span></div>
     <div class="note" style="margin-bottom:10px">${R.why.length ? escH(R.why.join(" · ")) : "Células no ar, sem alarmes ativos e sem problema de RF/RET nos dados lidos."}${R.jobErr ? ` · <b style="color:var(--c5)">a leitura terminou com erro: ${escH(R.jobErr)}</b>` : ""}</div>
     <div class="row" style="margin:0 0 12px"><button class="btn primary" id="stRep">⬇ Baixar report (.html)</button><button class="btn" id="stCopy">📋 Copiar resumo</button><span class="note" id="stCopyMsg"></span></div>`;
+  const cmdOut = (re) => { const k = Object.keys(R.S).find((x) => re.test(x)); return k ? `<pre class="stpre">${escH(R.node + "> " + k + "\n\n" + (R.S[k] || ""))}</pre>` : ""; };
   // alarmes
   const A = R.alt.list.slice().sort((a, b) => "CMmw".indexOf(a.s) - "CMmw".indexOf(b.s) || (a.t < b.t ? 1 : -1));
   h += `<h3 class="sth">🔔 Alarmes ativos (alt) — ${A.length ? `${A.length}: ${["C", "M", "m", "w"].filter((k) => R.cnt[k]).map((k) => `${R.cnt[k]} ${ST_SEV[k][0].toLowerCase()}`).join(", ")}` : "nenhum"}</h3>
     <div class="note" style="margin:-2px 0 8px">O <b>alt</b> lista os alarmes que estão ativos agora no site. Severidade: ${Object.keys(ST_SEV).map((k) => `<b style="color:${ST_SEV[k][1]}">${k} = ${ST_SEV[k][0]}</b> (${ST_SEV[k][2]})`).join(" · ")}. <b>MO</b> é a parte do site onde o alarme está (célula, rádio, porta, placa).</div>`;
   h += A.length ? tb(["Severidade", "Desde", "Alarme", "Onde (MO)"], A.map((a) => `<tr><td>${stPill(a.s === "C" ? "fora" : a.s === "w" ? "na" : "at", ST_SEV[a.s] ? ST_SEV[a.s][0] : a.s)}</td><td class="mono">${escH(a.t)}</td><td><b>${escH(a.p)}</b></td><td class="mono" style="white-space:normal">${escH(a.mo)}</td></tr>`))
     : `<div class="msg ok">Nenhum alarme ativo.</div>`;
-  if (R.alt.total) h += `<div class="note">AMOS: ${escH(R.alt.total)}</div>`;
+  h += cmdOut(/^alt$/);
   // células
   h += `<h3 class="sth">📶 Células (${R.cells.length}) — ${R.cells.filter((c) => c.st === "ok").length} no ar</h3><div class="note" style="margin:-2px 0 8px"><b>No ar</b> = desbloqueada (UNLOCKED) e operando (ENABLED). <b>Bloqueada</b> = travada de propósito (LOCKED). <b>Fora</b> = desbloqueada mas sem operar (DISABLED).</div>`;
   h += R.cells.length ? tb(["Célula", "Tipo", "Situação", "Adm (bloqueio)", "Operação"], R.cells.map((c) => `<tr><td class="mono"><b>${escH(c.name)}</b></td><td>${escH(c.typ)}</td><td>${stPill(c.st, c.st === "ok" ? "No ar" : c.st === "bloq" ? "Bloqueada" : "Fora")}</td><td>${escH(c.adm)}</td><td>${escH(c.op)}</td></tr>`)) : `<div class="note">Sem células na saída.</div>`;
+  h += cmdOut(/^st cell$/) + cmdOut(/^st nrcell$/);
   // RF
   if (R.rf.length || R.cmds.some((c) => /rfPort/i.test(c))) {
     h += `<h3 class="sth">📡 Portas de RF — VSWR e frequência</h3><div class="note" style="margin:-2px 0 8px">O VSWR do RfPort vem como <b>perda de retorno em dB</b> (quanto maior, melhor: menos energia volta da antena). <b>15 dB ou mais = Bom</b>; <b style="color:var(--c5,#ef4444)">abaixo de 15 dB = ALERTA</b> (conector, jumper, cabo ou antena com problema). Entre parênteses, a relação VSWR equivalente.</div>`;
     const rfAl = R.rf.filter((x) => x.st === "fora");
     if (rfAl.length) h += `<div class="msg bad" style="font-weight:700">⚠️ ALERTA DE VSWR — ${rfAl.length} porta(s) abaixo de 15 dB: ${rfAl.map((x) => `${escH(x.fru)} porta ${escH(x.port)} = ${x.vswr.toFixed(1)} dB`).join(" · ")}</div>`;
-    if (R.rf.length && R.rf.every((x) => x.vswr == null)) h += `<div class="msg warn">Não consegui ler o valor do VSWR na saída do hget. Saída do comando abaixo — me mande esse trecho para eu ajustar a leitura.</div><pre class="stpre">${escH(R.S[Object.keys(R.S).find((k) => /^hget rfport/i.test(k))] || "")}</pre>`;
+    if (R.rf.length && R.rf.every((x) => x.vswr == null)) h += `<div class="msg warn">Não consegui ler o valor do VSWR na saída do hget (saída do comando abaixo).</div>`;
     h += R.rf.length ? tb(["Rádio (FRU)", "Porta", "VSWR (perda de retorno)", "Situação", "Freq. DL"], R.rf.map((x) => `<tr><td class="mono">${escH(x.fru)}</td><td>${escH(x.port)}</td><td class="mono">${x.vswr == null ? escH(x.vswrRaw || "—") : `<b>${x.vswr.toFixed(1)} dB</b> <span class="note">(${stRl2Vswr(x.vswr).toFixed(2)}:1)</span>`}</td><td>${stPill(x.st, x.st === "ok" ? "Bom" : x.st === "fora" ? "⚠️ Alerta (< 15 dB)" : "sem valor")}</td><td class="mono">${escH(x.freq || "—")}</td></tr>`)) : `<div class="note">Sem portas de RF na saída.</div>`;
   }
+    h += cmdOut(/^hget rfport/i);
   if (R.ret.length || R.cmds.some((c) => /RetSubUnit/i.test(c))) {
     h += `<h3 class="sth">🎚️ RET (tilt elétrico)</h3><div class="note" style="margin:-2px 0 8px">Tilt atual e limites da antena; <b>operationalState</b> DISABLED = RET sem comunicação; calibração diferente de OK = tilt pode não estar correto.</div>`;
     h += R.ret.length ? tb(["RET", "userLabel", "Modelo da antena", "Tilt", "Mín", "Máx", "Operação", "Calibração", "Situação"], R.ret.map((x) => `<tr><td class="mono" style="max-width:300px;white-space:normal">${escH(x.mo)}</td><td>${escH(x.label)}</td><td>${escH(x.model)}</td><td class="mono"><b>${escH(x.tilt)}</b></td><td class="mono">${escH(x.min)}</td><td class="mono">${escH(x.max)}</td><td>${escH(x.op)}</td><td>${escH(x.cal)}</td><td>${stPill(x.st, x.st === "ok" ? "OK" : x.st === "at" ? "Atenção" : "Fora")}</td></tr>`)) : `<div class="note">Sem RET na saída.</div>`;
   }
-  const rawBox = (t, x, d) => x ? `<h3 class="sth">${t}</h3>${d ? `<div class="note" style="margin:-2px 0 6px">${d}</div>` : ""}<pre class="stpre">${escH(x)}</pre>` : "";
-  h += rawBox("👥 Usuários 4G (LTE_USERS.mos)", R.raw.lteUsers, "Usuários conectados por célula 4G, como o script imprime.");
-  h += rawBox("👥 Usuários 5G (USERS_NSA_SA.mos)", R.raw.nrUsers, "Usuários 5G por célula (NSA = ancorados no 4G · SA = 5G puro), como o script imprime.");
-  h += rawBox("🧾 sts", R.raw.sts, "Saída do sts, como o AMOS imprime.");
-  h += `<details style="margin-top:10px"><summary class="note" style="cursor:pointer">Saída completa do AMOS</summary><pre class="stpre">${escH(R.txt)}</pre></details>`;
+  h += cmdOut(/^hget antennaunitgroup/i);
+  const users = (t, re, d) => { const k = Object.keys(R.S).find((x) => re.test(x)); if (!k) return "";
+    const D = stDots(R.S[k]), ui = D.cols.findIndex((c) => /users?/i.test(c)), tot = ui >= 0 ? D.rows.reduce((a, r) => a + (+r[ui] || 0), 0) : null;
+    return `<h3 class="sth">${t}${tot != null ? ` — ${tot} usuário(s)` : ""}</h3><div class="note" style="margin:-2px 0 8px">${d}</div>` +
+      (D.rows.length ? tb(D.cols.map(escH), D.rows.map((r) => `<tr>${r.map((v, i) => `<td class="${i === 0 ? "mono" : ""}">${i === ui ? `<b>${escH(v)}</b>` : escH(v)}</td>`).join("")}</tr>`)) : "") + cmdOut(re); };
+  h += users("👥 Usuários 4G (LTE_USERS.mos)", /LTE_USERS/i, "Usuários conectados agora em cada célula 4G.");
+  h += users("👥 Usuários 5G (USERS_NSA_SA.mos)", /USERS_NSA_SA/i, "Usuários 5G por célula (NSA = ancorados no 4G · SA = 5G puro).");
+  if (Object.keys(R.S).some((x) => /^sts$/.test(x))) h += `<h3 class="sth">🧾 sts</h3>` + cmdOut(/^sts$/);
   return h;
 }
 function stDraw(){
