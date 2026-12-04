@@ -5306,13 +5306,28 @@ function syncLoad(){ try { return JSON.parse(localStorage.getItem(SYNCK) || "{}"
 async function syncNodes(s){
   if (!s || !s.host || is2g(s)) return;
   const st = syncLoad(), last = st[s.name] || {}; if (last.at && Date.now() - last.at < 10 * 60000) return; // reconexão em menos de 10 min: não repete
-  log(`${s.name}: conferindo na gerência os nós que ainda não estão na lista (em segundo plano)...`);
-  let out = "", j = null;
-  try {
-    const r = await call("/job", { server: keyOf(s), lane: 7, kind: "shell", timeout: 900, cmds: [SYNC_CMD] }); if (!r.ok) throw new Error(r.erro || "não iniciou");
-    for (let k = 0; k < 1300; k++) { await new Promise((ok) => setTimeout(ok, 1500)); j = await call("/job?id=" + r.id + "&since=0"); if (j.state !== "running" && j.state !== "ask") break; }
-    out = await call("/job/out?id=" + r.id);
-  } catch (e) { log(`${s.name}: não consegui listar os nós da gerência (${e.message || e}).`, "er"); return; }
+  // o "enm cmedit" só roda dentro do AMOS: abre um nó 4G/5G deste servidor (o último que funcionou, depois alguns da lista) e roda Com + Cpp
+  const W = where(), cand = [];
+  if (last.node) cand.push(last.node);
+  Object.keys(W).filter((n) => W[n] === s.name && /^(4G|5G)-/.test(n) && n !== last.node).sort(() => Math.random() - 0.5).slice(0, 3).forEach((n) => cand.push(n));
+  if (!cand.length) { log(`${s.name}: não tenho nenhum nó 4G/5G deste servidor na lista para rodar o enm cmedit.`, "er"); return; }
+  log(`${s.name}: conferindo na gerência os nós que ainda não estão na lista (enm cmedit, em segundo plano)...`);
+  let out = "", used = "";
+  for (const nd of cand) {
+    let j = null, txt = "";
+    try {
+      const body = Object.assign({ node: nd, cmds: ["enm cmedit get * ComConnectivityInformation.ipAddress", "enm cmedit get * CppConnectivityInformation.ipAddress"], timeout: 900 }, nodeCreds(nd), nodeOpts(), { server: keyOf(s), lane: 7, keepOpen: false });
+      const ip = NODE_IP[nd]; if (ip && T() && T().via === s.name) { body.openCmd = `amos ${ip}`; body.switchCmd = `!amos ${ip}`; }
+      const r = await call("/job", body); if (!r.ok) throw new Error(r.erro || "não iniciou");
+      for (let k = 0; k < 1300; k++) { await new Promise((ok) => setTimeout(ok, 1500)); j = await call("/job?id=" + r.id + "&since=0");
+        if (j.state === "ask") { await call("/job/answer", { id: r.id, answer: "y" }); continue; }
+        if (j.state !== "running") break; }
+      txt = await call("/job/out?id=" + r.id);
+    } catch (e) { log(`${s.name}: ${nd} não abriu para o enm cmedit (${e.message || e}).`, "er"); continue; }
+    if (/FDN\s*:/.test(txt || "")) { out = txt; used = nd; break; }
+    log(`${s.name}: ${nd} abriu, mas o enm cmedit não devolveu nós${j && j.error ? ` (${j.error})` : ""}.`, "er");
+  }
+  out = String(out || "").replace(/\r/g, "").split("\n").map((l) => "__ND__ " + l.trim()).join("\n");
   const found = {}; let curN = "";
   String(out || "").replace(/\r/g, "").split("\n").forEach((ln) => {
     const m = ln.match(/^__ND__\s+(.*)$/); if (!m) return; const t = m[1];
@@ -5324,12 +5339,12 @@ async function syncNodes(s){
     log(`${s.name}: este servidor (${h || "AMOS"}) não tem o comando enm nem a biblioteca enmscripting — a lista de nós não foi conferida. Nada mais foi afetado.`, "er"); return; }
   if (!names.length) { const tail = String(out || "").replace(/__ND__ /g, "").trim().split("\n").slice(-3).join(" ").slice(0, 300);
     log(`${s.name}: a gerência não devolveu a lista de nós${tail ? ` (${tail})` : ""}.`, "er"); return; }
-  const W = where(), add = {}, ipAdd = {};
-  names.forEach((n) => { if (!W[n]) add[n] = s.name; if (found[n] && !NODE_IP[n]) ipAdd[n] = found[n]; });
+  const W2 = where(), add = {}, ipAdd = {};
+  names.forEach((n) => { if (!W2[n]) add[n] = s.name; if (found[n] && !NODE_IP[n]) ipAdd[n] = found[n]; });
   whereSave(add); Object.assign(NODE_IP, ipAdd);
   try { const L = JSON.parse(localStorage.getItem(IPK) || "{}"); localStorage.setItem(IPK, JSON.stringify({ ...L, ...ipAdd })); } catch (e) {}
   const na = Object.keys(add).length, ni = Object.keys(ipAdd).length;
-  st[s.name] = { at: Date.now(), total: names.length, add: na }; try { localStorage.setItem(SYNCK, JSON.stringify(st)); } catch (e) {}
+  st[s.name] = { at: Date.now(), total: names.length, add: na, node: used }; try { localStorage.setItem(SYNCK, JSON.stringify(st)); } catch (e) {}
   log(`${s.name}: ${names.length.toLocaleString("pt-BR")} nós na gerência · ${na ? na + " novo(s) acrescentado(s) à lista" + (na <= 15 ? ": " + Object.keys(add).join(", ") : "") : "nenhum nó novo"}${ni ? ` · ${ni} IP(s) de gerência novo(s)` : ""}.`, na ? "ok" : "");
   if (na || ni) { $("ossMsg").innerHTML = `<div class="msg ok">${escH(s.name)}: ${na} nó(s) novo(s) e ${ni} IP(s) novo(s) acrescentados à lista deste navegador. <button class="btn" data-nodesdl="1">⬇ Baixar nós novos (JSON)</button></div>`; try { nodeSug(); nodeIpShow(); } catch (e) {} }
 }
