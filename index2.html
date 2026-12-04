@@ -6265,15 +6265,20 @@ function stSections(txt, cmds){
   for (const k in out) out[k] = out[k].join("\n").replace(/\n\s*\S+>\s*$/, "").trim();
   return out;
 }
+// horários: o AMOS mostra o alt e o sampleTime do RfPort em UTC; nas tabelas convertemos para a hora local do PC
+const stUtc = (t) => { const d = new Date(String(t).trim().replace(" ", "T").replace(/(\.\d+)?$/, "") + "Z"); return isNaN(d) ? String(t) : d.toLocaleString("pt-BR"); };
+// hora em que o nó respondeu (linha "261204-16:50:51-0300 <ip> ..." que o AMOS imprime antes de cada comando)
+const stNodeTime = (txt) => { const m = String(txt || "").match(/(\d\d)(\d\d)(\d\d)-(\d\d:\d\d:\d\d)([+-]\d{4})\s+\S+\s+\S+\s+\S*NODE_MODEL/); if (!m) return "";
+  const d = new Date(`20${m[1]}-${m[2]}-${m[3]}T${m[4]}${m[5].slice(0, 3)}:${m[5].slice(3)}`); return isNaN(d) ? "" : d.toLocaleString("pt-BR"); };
 function stAlt(t){
-  const A = [];
+  const A = [], utc = /Date\s*&\s*Time\s*\(UTC\)/i.test(String(t || ""));
   String(t || "").split("\n").forEach((ln) => {
     const m = ln.match(/^\s*(\d{4}-\d\d-\d\d \d\d:\d\d(?::\d\d)?)\s+([CMmWw*])\s+(.+)$/); if (!m) return;
     let rest = m[3].trim(), p = rest, mo = "";
     const g = rest.match(/^(.*?\S)\s{2,}(\S.*)$/);
     if (g) { p = g[1]; mo = g[2]; } else { const i = rest.search(/\s[A-Za-z]+=/); if (i > 0) { p = rest.slice(0, i); mo = rest.slice(i + 1); } }
     const sv = m[2] === "W" ? "w" : m[2] === "*" ? "M" : m[2];
-    A.push({ t: m[1], s: sv, p: p.trim(), mo: mo.trim() });
+    A.push({ t: utc ? stUtc(m[1]) : m[1], s: sv, p: p.trim(), mo: mo.trim() });
   });
   const tot = (String(t || "").match(/>>>\s*Total:.*$/m) || [""])[0].replace(/^>>>\s*/, "");
   return { list: A, total: tot };
@@ -6332,9 +6337,10 @@ function stParse(txt, cmds){
   const cells = stCells(g(/^st cell$/)).concat(stCells(g(/^st nrcell$/)));
   const rf = stHget(g(/^hget rfport/i)).rows.map((r) => { const k = Object.keys(r);
     const mo = r[k[0]], vk = k.find((x) => /returnLoss/i.test(x)) || k.find((x) => /vswr/i.test(x)), fk = k.find((x) => /dlfreq/i.test(x));
+    const tk = k.find((x) => /sampleTime/i.test(x)), when = tk && r[tk] ? stUtc(r[tk]) : "";
     const fr = fk ? String(r[fk]).match(/^(\d+)\s*-\s*(\d+)\s*(KHz)?/i) : null;
     const vs = vk ? stVswr(r[vk]) : null, f = fk ? stNum(r[fk]) : null;
-    return { mo, port: (mo.match(/RfPort=(\w+)/i) || [])[1] || "", fru: (mo.match(/FieldReplaceableUnit=([^,]+)/i) || [])[1] || mo, vswrRaw: vk ? r[vk] : "", vswr: vs, freq: fr ? `${(+fr[1] / 1000).toFixed(0)}–${(+fr[2] / 1000).toFixed(0)} MHz` : f == null ? (fk ? r[fk] : "") : (f > 100000 ? (f / 1000).toFixed(1) + " MHz" : f > 1000 ? f + " MHz?" : String(f)),
+    return { when, mo, port: (mo.match(/RfPort=(\w+)/i) || [])[1] || "", fru: (mo.match(/FieldReplaceableUnit=([^,]+)/i) || [])[1] || mo, vswrRaw: vk ? r[vk] : "", vswr: vs, freq: fr ? `${(+fr[1] / 1000).toFixed(0)}–${(+fr[2] / 1000).toFixed(0)} MHz` : f == null ? (fk ? r[fk] : "") : (f > 100000 ? (f / 1000).toFixed(1) + " MHz" : f > 1000 ? f + " MHz?" : String(f)),
       st: vs == null ? "na" : vs >= 15 ? "ok" : "fora" }; });
   const ret = stHget(g(/^hget antennaunitgroup/i)).rows.map((r) => { const k = Object.keys(r), v = (re) => { const x = k.find((y) => re.test(y)); return x ? r[x] : ""; };
     const tilt = stNum(v(/electrical/i)), mx = stNum(v(/maxTilt/i)), mn = stNum(v(/minTilt/i)), op = v(/operationalState/i), cal = v(/calibrationStatus/i);
@@ -6344,13 +6350,16 @@ function stParse(txt, cmds){
   // veredito
   const why = [], fora = cells.filter((c) => c.st === "fora"), bloq = cells.filter((c) => c.st === "bloq"), cnt = { C: 0, M: 0, m: 0, w: 0 };
   alt.list.forEach((a) => { cnt[a.s] = (cnt[a.s] || 0) + 1; });
+  const askedCells = cmds.some((c) => /^st (nr)?cell$/i.test(c.trim()));
+  if (askedCells && !cells.length) why.push("nenhuma célula lida (st cell voltou vazio: MOs não carregadas?)");
   if (fora.length) why.push(`${fora.length} célula(s) fora do ar`);
   if (bloq.length) why.push(`${bloq.length} célula(s) bloqueada(s)`);
   if (cnt.C) why.push(`${cnt.C} alarme(s) crítico(s)`); if (cnt.M) why.push(`${cnt.M} alarme(s) maior(es)`); if (cnt.m) why.push(`${cnt.m} alarme(s) menor(es)`);
   const rfBad = rf.filter((x) => x.st === "fora" || x.st === "at"); if (rfBad.length) why.push(`ALERTA VSWR: ${rfBad.length} porta(s) abaixo de 15 dB`);
   const retBad = ret.filter((x) => x.st !== "ok"); if (retBad.length) why.push(`${retBad.length} RET com problema`);
   const level = fora.length || cnt.C ? "falha" : why.length ? "atencao" : "ok";
-  return { S, alt, cells, rf, ret, raw, cnt, why, level };
+  const nodeAt = stNodeTime(txt);
+  return { S, alt, cells, rf, ret, raw, cnt, why, level, nodeAt };
 }
 
 // ---------- execução ----------
@@ -6378,8 +6387,8 @@ async function stRun(){
   const si = stServer(), s = servers[si];
   if (!s || !s.host) { ST.err = "Nenhum servidor configurado. Cadastre e faça o login na aba 07."; return stDraw(); }
   if (!SS.some((x) => x.key === keyOf(s) && x.logged)) { ST.err = `Faça o login no ${s.name} na aba 07 · Executar no OSS (o status usa a mesma sessão).`; return stDraw(); }
-  const cmds = stCmdList();
-  const body = Object.assign({ node: md || ST.node, cmds: ["lt all"].concat(cmds), confirmWrites: true }  /* sempre carrega as MOs; o helper pula se já carregou nesta sessão */, nodeCreds(md || ST.node), nodeOpts(), { server: keyOf(s), lane: ST_LANE, keepOpen: true });
+  const cmds = ["lt all"].concat(stCmdList());
+  const body = Object.assign({ node: md || ST.node, cmds: cmds.slice(), confirmWrites: true }  /* sempre carrega as MOs; o helper pula se já carregou nesta sessão */, nodeCreds(md || ST.node), nodeOpts(), { server: keyOf(s), lane: ST_LANE, keepOpen: true });
   ST.busy = true; ST.err = ""; ST.prog = `Lendo ${ST.node} no ${s.name}…`; ST.ask = null; ST.srvName = s.name; ST.cmds = cmds; stDraw();
   log(`[Status do site] ${ST.node} (${s.name}): ${cmds.join(" ; ")}`, "cmd");
   try {
@@ -6419,7 +6428,8 @@ function stBody(R){
   const L = stLvl[R.level], tb = (h, rows) => `<div style="overflow:auto"><table class="sttbl"><thead><tr>${h.map((x) => `<th>${x}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
   let h = `<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:6px"><span style="font-size:20px;font-weight:800">${escH(R.node)}</span>
     <span style="padding:4px 12px;border-radius:14px;font-weight:800;background:${L[1]}22;color:${L[1]};border:1px solid ${L[1]}66">${L[2]} ${L[0]}</span>
-    <span class="note">${escH(R.srv)} · ${R.at.toLocaleString("pt-BR")}</span></div>
+    <span class="note">${escH(R.srv)} · leitura em ${R.at.toLocaleString("pt-BR")}${R.nodeAt ? ` · hora do nó ${escH(R.nodeAt)}` : ""}</span></div>
+    <div class="note" style="margin:-2px 0 6px">Horários das tabelas na hora local; na saída do AMOS o <b>alt</b> e o <b>sampleTime</b> vêm em UTC (3 h a mais que Brasília).</div>
     <div class="note" style="margin-bottom:10px">${R.why.length ? escH(R.why.join(" · ")) : "Células no ar, sem alarmes ativos e sem problema de RF/RET nos dados lidos."}${R.jobErr ? ` · <b style="color:var(--c5)">a leitura terminou com erro: ${escH(R.jobErr)}</b>` : ""}</div>
     <div class="row" style="margin:0 0 12px"><button class="btn primary" id="stRep">⬇ Baixar report (.html)</button><button class="btn" id="stCopy">📋 Copiar resumo</button><span class="note" id="stCopyMsg"></span></div>`;
   const cmdOut = (re) => { const k = Object.keys(R.S).find((x) => re.test(x)); return k ? `<pre class="stpre">${escH(R.node + "> " + k + "\n\n" + (R.S[k] || ""))}</pre>` : ""; };
@@ -6440,7 +6450,7 @@ function stBody(R){
     const rfAl = R.rf.filter((x) => x.st === "fora");
     if (rfAl.length) h += `<div class="msg bad" style="font-weight:700">⚠️ ALERTA DE VSWR — ${rfAl.length} porta(s) abaixo de 15 dB: ${rfAl.map((x) => `${escH(x.fru)} porta ${escH(x.port)} = ${x.vswr.toFixed(1)} dB`).join(" · ")}</div>`;
     if (R.rf.length && R.rf.every((x) => x.vswr == null)) h += `<div class="msg warn">Não consegui ler o valor do VSWR na saída do hget (saída do comando abaixo).</div>`;
-    h += R.rf.length ? tb(["Rádio (FRU)", "Porta", "VSWR (perda de retorno)", "Situação", "Freq. DL"], R.rf.map((x) => `<tr><td class="mono">${escH(x.fru)}</td><td>${escH(x.port)}</td><td class="mono">${x.vswr == null ? escH(x.vswrRaw || "—") : `<b>${x.vswr.toFixed(1)} dB</b> <span class="note">(${stRl2Vswr(x.vswr).toFixed(2)}:1)</span>`}</td><td>${stPill(x.st, x.st === "ok" ? "Bom" : x.st === "fora" ? "⚠️ Alerta (< 15 dB)" : "sem valor")}</td><td class="mono">${escH(x.freq || "—")}</td></tr>`)) : `<div class="note">Sem portas de RF na saída.</div>`;
+    h += R.rf.length ? tb(["Rádio (FRU)", "Porta", "VSWR (perda de retorno)", "Situação", "Freq. DL", "Medido em"], R.rf.map((x) => `<tr><td class="mono">${escH(x.fru)}</td><td>${escH(x.port)}</td><td class="mono">${x.vswr == null ? escH(x.vswrRaw || "—") : `<b>${x.vswr.toFixed(1)} dB</b> <span class="note">(${stRl2Vswr(x.vswr).toFixed(2)}:1)</span>`}</td><td>${stPill(x.st, x.st === "ok" ? "Bom" : x.st === "fora" ? "⚠️ Alerta (< 15 dB)" : "sem valor")}</td><td class="mono">${escH(x.freq || "—")}</td><td class="mono">${escH(x.when || "—")}</td></tr>`)) : `<div class="note">Sem portas de RF na saída.</div>`;
   }
     h += cmdOut(/^hget rfport/i);
   if (R.ret.length || R.cmds.some((c) => /RetSubUnit/i.test(c))) {
