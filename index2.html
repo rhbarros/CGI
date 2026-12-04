@@ -6379,7 +6379,7 @@ async function stRun(){
   if (!s || !s.host) { ST.err = "Nenhum servidor configurado. Cadastre e faça o login na aba 07."; return stDraw(); }
   if (!SS.some((x) => x.key === keyOf(s) && x.logged)) { ST.err = `Faça o login no ${s.name} na aba 07 · Executar no OSS (o status usa a mesma sessão).`; return stDraw(); }
   const cmds = stCmdList();
-  const body = Object.assign({ node: md || ST.node, cmds: lt(cmds), confirmWrites: true }, nodeCreds(md || ST.node), nodeOpts(), { server: keyOf(s), lane: ST_LANE, keepOpen: true });
+  const body = Object.assign({ node: md || ST.node, cmds: ["lt all"].concat(cmds), confirmWrites: true }  /* sempre carrega as MOs; o helper pula se já carregou nesta sessão */, nodeCreds(md || ST.node), nodeOpts(), { server: keyOf(s), lane: ST_LANE, keepOpen: true });
   ST.busy = true; ST.err = ""; ST.prog = `Lendo ${ST.node} no ${s.name}…`; ST.ask = null; ST.srvName = s.name; ST.cmds = cmds; stDraw();
   log(`[Status do site] ${ST.node} (${s.name}): ${cmds.join(" ; ")}`, "cmd");
   try {
@@ -6470,7 +6470,7 @@ function stDraw(){
       <button class="btn primary" id="stGo"${ST.busy ? " disabled" : ""}>${ST.busy ? "Lendo…" : "▶ Ler status"}</button>
       ${ST.busy ? `<button class="btn" id="stStop">Parar</button>` : ""}
     </div>
-    <div class="note" style="margin:6px 0 10px">Comandos: <code>${escH(stCmdList().join(" · "))}</code>. Usa a sessão do servidor logada na aba 07, num terminal à parte (não atrapalha as abas da 07).</div>
+    <div class="note" style="margin:6px 0 10px">Comandos: <code>${escH(["lt all"].concat(stCmdList()).join(" · "))}</code>. Usa a sessão do servidor logada na aba 07, num terminal à parte (não atrapalha as abas da 07).</div>
     <div id="stProg">${ST.busy ? `<div class="msg">${escH(ST.prog)}</div>` : ""}</div>
     ${ST.err ? `<div class="msg bad">${escH(ST.err)}</div>` : ""}
     <div id="stRes">${stBody(ST.res)}</div>`;
