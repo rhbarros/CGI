@@ -4349,6 +4349,10 @@ function showMapPopup(s,coord){
     (vendList!=='—'?'<div style="font-size:9px;color:var(--text3);font-family:\'DM Mono\',monospace;margin-bottom:4px;">🏭 '+escXml(vendList)+'</div>':'')+
     (ranOper?'<div style="margin-bottom:5px;"><span style="background:rgba(236,72,153,.12);color:#ec4899;border:1px solid rgba(236,72,153,.25);padding:2px 8px;border-radius:10px;font-size:9px;font-weight:700;">🤝 RAN: '+escXml(ranOper)+'</span></div>':'')+
     '<div style="font-size:9px;color:var(--text3);font-family:\'DM Mono\',monospace;margin-bottom:8px;">📍 '+sf(coord.lat,6)+' / '+sf(coord.lon,6)+'</div>'+
+    (function(){var la=sf(coord.lat,6),lo=sf(coord.lon,6),st='flex:1;text-align:center;text-decoration:none;background:rgba(16,185,129,.1);border:1px solid rgba(16,185,129,.3);color:#10b981;font-size:10px;font-weight:700;padding:6px;border-radius:6px;font-family:\'DM Mono\',monospace;';
+      return '<div style="display:flex;gap:6px;margin-bottom:6px;">'+
+        '<a href="https://www.google.com/maps/search/?api=1&query='+la+','+lo+'" target="_blank" rel="noopener" style="'+st+'" title="Abrir a coordenada do site no Google Maps">🗺️ Google Maps</a>'+
+        '<a href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint='+la+','+lo+'" target="_blank" rel="noopener" style="'+st+'" title="Street View no ponto do site">🚶 Street View</a></div>';})()+
     '<button onclick="goFinder(\''+esc(s.id)+'\')" style="width:100%;background:rgba(0,212,255,.1);border:1px solid rgba(0,212,255,.25);color:var(--c1);font-size:10px;font-weight:700;padding:6px;border-radius:6px;cursor:pointer;font-family:\'DM Mono\',monospace;">🔍 Ver detalhes</button>'+
     '<div id="map-pci" style="margin-top:9px;padding-top:8px;border-top:1px solid var(--border);"></div>'+
     '<div id="map-anatel" style="margin-top:9px;padding-top:8px;border-top:1px solid var(--border);"></div>'+
