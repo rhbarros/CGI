@@ -2239,9 +2239,11 @@ hget ^NRCellDU cellLocalId|nRPCI|nRTAC|nCI|secondaryCellOnly|cellState|ssbFreque
     const want = mine.filter((x) => x.type !== 'GUtranFreqRelation' || ex.has5g);
     // a relação com a própria frequência: usa a de outra célula do site nessa frequência; senão, cria
     const arf = (x) => x.type === 'EUtranFreqRelation' ? ex.efreq[lastId(x.ref)] || (x.id.match(/(\d+)$/) || [])[1] : '';
+    let ownRel = (want.find((x) => x.type === 'EUtranFreqRelation' && String(arf(x)) === dl) || {}).id || '';
     if (!want.some((x) => x.type === 'EUtranFreqRelation' && String(arf(x)) === dl)) {
       const other = ex.rels.find((x) => x.type === 'EUtranFreqRelation' && String(arf(x)) === dl);
-      want.push({ type: 'EUtranFreqRelation', id: other ? other.id : (lte ? 'LTE_' + dl : dl), ref: 'ENodeBFunction=1,EUtraNetwork=1,EUtranFrequency=' + ownF, p: other ? other.p : {}, own: true });
+      ownRel = other ? other.id : (lte ? 'LTE_' + dl : dl);
+      want.push({ type: 'EUtranFreqRelation', id: ownRel, ref: 'ENodeBFunction=1,EUtraNetwork=1,EUtranFrequency=' + ownF, p: other ? other.p : {}, own: true });
     }
     // modelos de bloco por tipo
     const RE = { EUtranFreqRelation: /^crn ENodeBFunction=1,EUtranCellFDD=[^,\s]+,EUtranFreqRelation=(\S+)\s*$/, UtranFreqRelation: /^crn ENodeBFunction=1,EUtranCellFDD=[^,\s]+,UtranFreqRelation=(\S+)\s*$/, GUtranFreqRelation: /^crn ENodeBFunction=1,EUtranCellFDD=[^,\s]+,GUtranFreqRelation=(\S+)\s*$/ };
@@ -2275,10 +2277,38 @@ hget ^NRCellDU cellLocalId|nRPCI|nRTAC|nCI|secondaryCellOnly|cellState|ssbFreque
     }
     const g = want.filter((x) => x.type === 'GUtranFreqRelation').length, e = want.filter((x) => x.type === 'EUtranFreqRelation').length, u = want.filter((x) => x.type === 'UtranFreqRelation').length;
     notes.push(`${name}: relações copiadas de ${ref ? ref.name : '-'} — ${e} EUtranFreqRelation, ${u} UtranFreqRelation, ${g} GUtranFreqRelation${ex.has5g ? '' : ' (site sem 5G: nenhuma GUtranFreqRelation)'}.`);
-    return { errors, notes, name, text: t, freqText, ownF, newFreq, ref: ref ? ref.name : '', tpl: tplName, rels: { e, u, g } };
+    return { errors, notes, name, dl, text: t, freqText, ownF, ownRel, newFreq, tplText: tpl, ref: ref ? ref.name : '', tpl: tplName, rels: { e, u, g } };
   }
 
-  const api = { CMDS, hgetTables, sections, parseExisting, build, CELLID, ulOf, bandL, BAND_NAME };
+  // células existentes ganham EUtranFreqRelation para cada nova frequência (se ainda não tiverem).
+  // Parâmetros: de outra relação do site para essa frequência; senão da relação da própria célula para uma frequência da mesma banda; senão do modelo.
+  function relExisting(ex, built, kit) {
+    const notes = [], parts = [], seen = {};
+    const arfOf = (x) => ex.efreq[lastId(x.ref)] || (x.id.match(/(\d+)$/) || [])[1] || '';
+    built.filter((b) => b && b.text && b.dl).forEach((b) => {
+      if (seen[b.dl]) return; seen[b.dl] = 1;
+      const RE = /^crn ENodeBFunction=1,EUtranCellFDD=[^,\s]+,EUtranFreqRelation=(\S+)\s*$/;
+      const P = blocks(b.tplText || '', RE); const pb = P.find((x) => bandL((x.m[1].match(/(\d+)$/) || [])[1]) === bandL(b.dl)) || P[0];
+      if (!pb) { notes.push(`Modelo sem bloco EUtranFreqRelation: relações das células existentes para ${b.dl} não geradas.`); return; }
+      const got = [], skip = [];
+      ex.cells.forEach((c) => {
+        const mine = ex.rels.filter((x) => x.cell === c.name && x.type === 'EUtranFreqRelation');
+        if (String(c.dl) === String(b.dl) || mine.some((x) => String(arfOf(x)) === String(b.dl))) { skip.push(c.name); return; }
+        const same = ex.rels.find((x) => x.type === 'EUtranFreqRelation' && String(arfOf(x)) === String(b.dl));
+        const band = mine.find((x) => bandL(arfOf(x)) === bandL(b.dl));
+        const p = (same || band || {}).p || {};
+        let lines = pb.lines.slice(); lines[0] = 'crn ENodeBFunction=1,EUtranCellFDD=' + c.name + ',EUtranFreqRelation=' + b.ownRel;
+        lines = setLine(lines, 'eutranFrequencyRef', 'ENodeBFunction=1,EUtraNetwork=1,EUtranFrequency=' + b.ownF).out;
+        Object.keys(p).forEach((k) => { const l = lines.find((x) => x.toLowerCase().startsWith(k.toLowerCase() + ' ')); if (l) lines = setLine(lines, l.split(' ')[0], p[k]).out; });
+        parts.push(lines.map((l) => l.replace(/\r$/, '')).join('\n')); got.push(c.name + (same ? '' : band ? ' (parâmetros da relação ' + band.id + ')' : ' (parâmetros do modelo)'));
+      });
+      if (got.length) notes.push(`Relação ${b.ownRel} (EARFCN ${b.dl}) nas células existentes: ${got.join(', ')}.`);
+      if (skip.length) notes.push(`Já tinham relação com ${b.dl} (ou já operam nele): ${skip.join(', ')}.`);
+    });
+    return { text: parts.length ? '\ngs+\n\n' + parts.join('\n\n') + '\n\ngs-\n' : '', notes };
+  }
+
+  const api = { relExisting, CMDS, hgetTables, sections, parseExisting, build, CELLID, ulOf, bandL, BAND_NAME };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CoreReuso = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
@@ -6778,6 +6808,7 @@ function ruGen(){
     if (b.text) files.push({ name: `${ex.node}_REUSO/${r.suffix}.mos`, data: b.text });
     if (b.freqText && !freqs[r.dl]) { freqs[r.dl] = 1; files.unshift({ name: `${ex.node}_REUSO/0-EUtranFrequency_${r.dl}.mos`, data: b.freqText }); } });
   if (!res.length) E.push("Informe pelo menos uma nova célula (sufixo e EARFCN DL).");
+  if (!E.length) { const rx = CoreReuso.relExisting(ex, res, kit); N.push(...rx.notes); if (rx.text) files.push({ name: `${ex.node}_REUSO/Z-EUtranFreqRelation_celulas_existentes.mos`, data: rx.text }); }
   const L = [`REUSO 4G EXISTENTE — ${ex.node}   END_ID: ${RU.end || "-"}   ${new Date().toLocaleString("pt-BR")}`, "",
     "Células existentes (lidas no site):", ...ex.cells.map((c) => `  ${c.name.padEnd(22)} cellId ${String(c.cellId).padEnd(4)} PCI ${String(c.pci).padEnd(4)} RACH ${String(c.rach).padEnd(4)} TAC ${c.tac}  EARFCN ${c.dl}  BW ${c.bw}`), "",
     "Novas células:", ...RU.rows.filter((r) => r.suffix).map((r) => `  ${(ex.node + "-" + r.suffix).padEnd(22)} cellId ${String(r.cellId).padEnd(4)} PCI ${String(r.pci).padEnd(4)} RACH ${String(r.rach).padEnd(4)} TAC ${r.tac}  EARFCN DL/UL ${r.dl}/${CoreReuso.ulOf(r.dl)}  BW ${r.bw}  SEF ${r.sef}`), "",
