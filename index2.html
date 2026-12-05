@@ -6808,10 +6808,14 @@ function ruGen(){
     if (b.text) files.push({ name: `${ex.node}_REUSO/${r.suffix}.mos`, data: b.text });
     if (b.freqText && !freqs[r.dl]) { freqs[r.dl] = 1; files.unshift({ name: `${ex.node}_REUSO/0-EUtranFrequency_${r.dl}.mos`, data: b.freqText }); } });
   if (!res.length) E.push("Informe pelo menos uma nova célula (sufixo e EARFCN DL).");
-  if (!E.length) { const rx = CoreReuso.relExisting(ex, res, kit); N.push(...rx.notes); if (rx.text) files.push({ name: `${ex.node}_REUSO/Z-EUtranFreqRelation_celulas_existentes.mos`, data: rx.text }); }
+  if (!E.length) { const rx = CoreReuso.relExisting(ex, res, kit); N.push(...rx.notes); if (rx.text) files.push({ name: `${ex.node}_REUSO/Z-EUtranFreqRelation_celulas_existentes.mos`, data: rx.text });
+    // por último: CA entre as portadoras (script do usuário no servidor)
+    files.push({ name: `${ex.node}_REUSO/ZZ-CA_entre_portadoras.mos`, data: "run /home/shared/T3578033/CA-LB_Ericsson.mos\n" });
+    N.push("Por último: ZZ-CA_entre_portadoras.mos roda run /home/shared/T3578033/CA-LB_Ericsson.mos (cria o CA entre as portadoras)."); }
   const L = [`REUSO 4G EXISTENTE — ${ex.node}   END_ID: ${RU.end || "-"}   ${new Date().toLocaleString("pt-BR")}`, "",
     "Células existentes (lidas no site):", ...ex.cells.map((c) => `  ${c.name.padEnd(22)} cellId ${String(c.cellId).padEnd(4)} PCI ${String(c.pci).padEnd(4)} RACH ${String(c.rach).padEnd(4)} TAC ${c.tac}  EARFCN ${c.dl}  BW ${c.bw}`), "",
     "Novas células:", ...RU.rows.filter((r) => r.suffix).map((r) => `  ${(ex.node + "-" + r.suffix).padEnd(22)} cellId ${String(r.cellId).padEnd(4)} PCI ${String(r.pci).padEnd(4)} RACH ${String(r.rach).padEnd(4)} TAC ${r.tac}  EARFCN DL/UL ${r.dl}/${CoreReuso.ulOf(r.dl)}  BW ${r.bw}  SEF ${r.sef}`), "",
+    "Ordem: 0-EUtranFrequency (se houver) → novas células → Z-EUtranFreqRelation_celulas_existentes → ZZ-CA_entre_portadoras (run /home/shared/T3578033/CA-LB_Ericsson.mos).", "",
     ...E.map((x) => "ERRO: " + x), ...N.map((x) => "NOTA: " + x)];
   files.push({ name: `${ex.node}_REUSO/RESUMO.txt`, data: L.join("\r\n") + "\r\n" });
   RU.out = { files, notes: N, errors: E, res }; ruDraw();
