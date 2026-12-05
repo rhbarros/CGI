@@ -1866,8 +1866,9 @@ hget ^NRCellDU cellLocalId|nRPCI|nRTAC|nCI|secondaryCellOnly|cellState|ssbFreque
       used.push(c);
     });
     if (!used.length) e.push('Nenhuma célula A/B (ou I/J) para gerar com o kit satélite.');
-    const pcis = used.map((c) => c.pci); const dup = pcis.filter((x, i) => x !== '' && pcis.indexOf(x) !== i);
-    if (dup.length) e.push(`PCI repetido no site: ${[...new Set(dup)].join(', ')}.`);
+    // PCI repetido só conta na mesma portadora (EARFCN DL); em portadoras diferentes do mesmo setor é normal
+    const pk = used.map((c) => c.pci === '' ? '' : c.pci + '|' + c.dl); const dup = pk.filter((x, i) => x !== '' && pk.indexOf(x) !== i).map((x) => x.split('|')[0] + ' (EARFCN ' + x.split('|')[1] + ')');
+    if (dup.length) e.push(`PCI repetido no site na mesma portadora: ${[...new Set(dup)].join(', ')}.`);
     if (site.enbIds.length > 1) e.push(`eNBId diferente entre as linhas: ${site.enbIds.join(' / ')}.`);
     if (!site.enbId) e.push('eNBId (coluna N) vazio.');
     if (!plmnParts(site.plmn)) e.push(`PLMNID (coluna T) inválido: "${site.plmn}". Esperado 724-02.`);
@@ -2072,8 +2073,9 @@ hget ^NRCellDU cellLocalId|nRPCI|nRTAC|nCI|secondaryCellOnly|cellState|ssbFreque
       used.push(c);
     });
     if (!used.length) e.push('Nenhuma célula com modelo no kit macro.');
-    const pcis = used.filter((c) => !isNb(c.suffix)).map((c) => c.pci); const dup = pcis.filter((x, i) => x !== '' && pcis.indexOf(x) !== i);
-    if (dup.length) e.push(`PCI repetido no site: ${[...new Set(dup)].join(', ')}.`);
+    // PCI repetido só conta na mesma portadora (EARFCN DL); em portadoras diferentes do mesmo setor é normal
+    const pk = used.filter((c) => !isNb(c.suffix)).map((c) => c.pci === '' ? '' : c.pci + '|' + c.dl); const dup = pk.filter((x, i) => x !== '' && pk.indexOf(x) !== i).map((x) => x.split('|')[0] + ' (EARFCN ' + x.split('|')[1] + ')');
+    if (dup.length) e.push(`PCI repetido no site na mesma portadora: ${[...new Set(dup)].join(', ')}.`);
     if (site.enbIds.length > 1) e.push(`eNBId diferente entre as linhas: ${site.enbIds.join(' / ')}.`);
     if (!site.enbId) e.push('eNBId (coluna N) vazio.');
     if (!plmnParts(site.plmn)) e.push(`PLMNID (coluna T) inválido: "${site.plmn}". Esperado 724-02.`);
