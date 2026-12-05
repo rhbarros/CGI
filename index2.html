@@ -7275,7 +7275,7 @@ async function rxAdd(files){
 }
 function rxDraw(){
   const P = $("ruExecPanel"); if (!P) return; const n = rxNode(), L = rxList();
-  const stIcon = (k) => { const it = RX.items.find((x) => x.key === k); return !it ? "" : it.st === "run" ? `<span data-rxpct="${escH(k)}">⏳ ${rxItPct(it)}%</span>` : it.st === "ok" ? "✔ 100%" + (it.errs ? ` · ${it.errs} linha(s) com erro` : "") : it.st === "err" ? "✖ " + escH(it.msg || "erro") : it.st === "wait" ? "na fila" : it.st === "skip" ? "não rodou" : ""; };
+  const stIcon = (k) => { const it = RX.items.find((x) => x.key === k); return !it ? "" : it.st === "run" ? `<span data-rxpct="${escH(k)}">⏳ ${rxItPct(it)}%</span>` : it.st === "ok" ? "✔ 100%" + (it.dt ? " · " + it.dt : "") + (it.errs ? ` · ${it.errs} linha(s) com erro` : "") : it.st === "err" ? "✖ " + escH(it.msg || "erro") : it.st === "wait" ? "na fila" : it.st === "skip" ? "não rodou" : ""; };
   let h = `<div class="ph"><h2>Executar no site</h2><span class="note">os scripts marcados são enviados ao servidor e rodados com <code>run</code> no nó, na ordem da lista, pela mesma sessão do login da aba 07</span></div>
     <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap">
       <span class="note">Nó: <b class="mono">${escH(n || "— leia o site acima —")}</b></span>
@@ -7293,7 +7293,7 @@ function rxDraw(){
     </div>
     ${RX.items.length ? `<div id="rxBar" style="position:relative;height:18px;border:1px solid var(--border2);border-radius:9px;overflow:hidden;margin-top:8px"><i style="position:absolute;left:0;top:0;bottom:0;width:${rxPct()}%;background:linear-gradient(90deg,rgba(0,212,255,.35),rgba(0,212,255,.6));transition:width .4s"></i><span style="position:relative;display:block;text-align:center;font-size:11px;line-height:16px">${rxPct()}%</span></div>` : ""}
     <div id="rxConfirm"></div><div id="rxLive" class="note mono" style="margin-top:6px">${RX.running && RX.live ? escH(RX.live) : ""}</div>
-    ${RX.items.some((x) => x.cmd || x.up) ? `<div class="note" style="margin-top:6px">${RX.items.filter((x) => (x.cmd || x.up) && !x.script).map((x) => `<code>${escH(x.name)}</code>: ${x.st === "run" ? `<span data-rxpct="${escH(x.key)}">⏳ ${rxItPct(x)}%</span>` : x.st === "ok" ? "✔ ok" + (x.msg ? " · " + escH(x.msg) : "") : x.st === "err" ? "✖ " + escH(x.msg || "erro") : x.st === "skip" ? "não rodou" : "na fila"}`).join(" · ")}</div>` : `<div class="note" style="margin-top:6px">Primeiro entra no nó (<code>lt all</code>, usuário rbs e a senha da regional do site cadastrada na aba 07); antes do primeiro script roda <code>${escH(RX_CV[0])}</code> e depois do último <code>${escH(RX_CV[1])}</code>.</div>`}
+    ${RX.items.some((x) => x.cmd || x.up) ? `<div class="note" style="margin-top:6px">${RX.items.filter((x) => (x.cmd || x.up) && !x.script).map((x) => `<code>${escH(x.name)}</code>: ${x.st === "run" ? `<span data-rxpct="${escH(x.key)}">⏳ ${rxItPct(x)}%</span>` : x.st === "ok" ? "✔ ok" + (x.msg ? " · " + escH(x.msg) : x.dt ? " · " + x.dt : "") : x.st === "err" ? "✖ " + escH(x.msg || "erro") : x.st === "skip" ? "não rodou" : "na fila"}`).join(" · ")}</div>` : `<div class="note" style="margin-top:6px">Primeiro entra no nó (<code>lt all</code>, usuário rbs e a senha da regional do site cadastrada na aba 07); antes do primeiro script roda <code>${escH(RX_CV[0])}</code> e depois do último <code>${escH(RX_CV[1])}</code>.</div>`}
     ${RX.items.filter((x) => x.out).map((x) => `<details><summary class="note" style="cursor:pointer">saída · ${escH(x.name)}</summary><pre class="stpre">${escH(x.out.slice(-60000))}</pre></details>`).join("")}`;
   P.innerHTML = h;
   const pick = $("rxPick"); if (pick) { pick.onclick = () => $("rxFile").click(); $("rxFile").onchange = async (e) => { await rxAdd([...e.target.files]); e.target.value = ""; }; }
@@ -7344,6 +7344,9 @@ async function rxStart(body, onWait){
     if (shell && k % 3 === 2) body.lane = body.lane < base + 4 ? body.lane + 1 : base;
     if (onWait) onWait(k); await new Promise((ok) => setTimeout(ok, 1500)); }
 }
+// uma gravação de arquivos por vez (gerar, executar e SFTP nunca escrevem ao mesmo tempo nas mesmas pastas)
+function rxLock(fn){ const p = (RX.fq || Promise.resolve()).then(fn, fn); RX.fq = p.catch(() => {}); return p; }
+const rxSec = (t0) => { const s = Math.round((Date.now() - t0) / 1000); return s >= 60 ? Math.floor(s / 60) + " min " + (s % 60) + " s" : s + " s"; };
 // assinatura dos arquivos (nome + tamanho + soma simples) para saber se já estão gravados no servidor
 function rxSig(files){ return files.map((x) => { const t = x.text.replace(/\r\n?/g, "\n"); let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return rxFn(x.name) + ":" + t.length + ":" + h; }).join("|"); }
 // pasta dos scripts no servidor: ~/REUSO/<nó> (no CVOA = /home/shared/<usuário>/REUSO/<nó>)
@@ -7354,15 +7357,17 @@ async function rxUpCmds(dir, files){   // grava cada .mos por base64 (gzip) em p
   const gz = typeof CompressionStream !== "undefined";   // .mos comprime ~10x: bem menos comandos no shell
   const pack = async (t) => { const u = new TextEncoder().encode(t); if (!gz) return u8b64(u);
     return u8b64(new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer())); };
-  const cmds = [`mkdir -p ${dir}`];
-  for (const x of files) { const p = dir + "/" + rxFn(x.name), t = x.text.replace(/\r\n?/g, "\n"), B = await pack(t.endsWith("\n") ? t : t + "\n");
-    cmds.push(`: > ${p}.b64`); for (let i = 0; i < B.length; i += 3200) cmds.push(`printf %s '${B.slice(i, i + 3200)}' >> ${p}.b64`);
-    cmds.push(gz ? `base64 -d ${p}.b64 | gunzip > ${p} && rm -f ${p}.b64` : `base64 -d ${p}.b64 > ${p} && rm -f ${p}.b64`); }
+  // os pedaços vão para uma pasta temporária só deste envio; o .mos pronto entra na pasta final com mv (nunca fica .b64 nem arquivo pela metade lá)
+  const tmp = "~/.enmhelper/up_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const cmds = [`mkdir -p ${dir} ${tmp}`, `rm -f ${dir}/*.b64`];
+  for (const x of files) { const f = rxFn(x.name), q = tmp + "/" + f, t = x.text.replace(/\r\n?/g, "\n"), B = await pack(t.endsWith("\n") ? t : t + "\n");
+    for (let i = 0; i < B.length; i += 3200) cmds.push(`printf %s '${B.slice(i, i + 3200)}' >> ${q}.b64`);
+    cmds.push((gz ? `base64 -d ${q}.b64 | gunzip > ${q}` : `base64 -d ${q}.b64 > ${q}`) + ` && mv -f ${q} ${dir}/${f}`); }
   // junta os comandos em linhas de até ~3500 caracteres (limite do terminal ~4096): bem menos idas e voltas no shell
   const out = []; let cur = "";
   for (const c of cmds) { if (cur && cur.length + c.length + 4 > 3500) { out.push(cur); cur = ""; } cur = cur ? cur + " && " + c : c; }
   if (cur) out.push(cur);
-  out.push(`cd ${dir} && pwd && wc -l ${files.map((x) => rxFn(x.name)).join(" ")}; cd ~`);
+  out.push(`rm -rf ${tmp}; cd ${dir} && pwd && wc -l ${files.map((x) => rxFn(x.name)).join(" ")}; cd ~`);
   return out;
 }
 function rxUpCheck(out, files){ return files.filter((x) => { const m = out.match(new RegExp("^\\s*(\\d+)\\s+" + rxFn(x.name).replace(/[.\-]/g, "\\$&") + "\\s*$", "m"));
@@ -7370,7 +7375,7 @@ function rxUpCheck(out, files){ return files.filter((x) => { const m = out.match
 // ao gerar: grava os .mos na pasta REUSO do servidor (se o helper estiver logado)
 async function rxSaveGen(){
   if (RX.saving) { RX.saveAgain = true; return; } RX.saving = true;
-  try { await rxSaveGen1(); } finally { RX.saving = false; if (RX.saveAgain) { RX.saveAgain = false; rxSaveGen(); } }
+  try { await rxLock(rxSaveGen1); } finally { RX.saving = false; if (RX.saveAgain) { RX.saveAgain = false; rxSaveGen(); } }
 }
 async function rxSaveGen1(){
   const st = () => $("ruSaveSt"); const say = (h) => { RU.saveSt = h; const e = st(); if (e) e.innerHTML = h; };
@@ -7378,6 +7383,7 @@ async function rxSaveGen1(){
   const files = RU.out.files.filter((f) => /\.mos$/i.test(f.name)).map((f) => ({ name: f.name.split("/").pop(), text: f.data }));
   let sv, s; try { sv = ruServer(n); s = servers[sv.i]; } catch (e) {}
   if (!s || !s.host || !SS.some((x) => x.key === keyOf(s) && x.logged)) { say(`Para guardar os scripts em <code>${escH(rxDir(n))}</code> no servidor, faça o login na aba 07 e gere de novo (ou use o botão Executar, que também grava).`); return; }
+  const t0 = Date.now(), tick = setInterval(() => { if (!/^✔|Não consegui/.test(RU.saveSt || "")) say(`Gravando ${files.length} script(s) em <code>${escH(rxDir(n))}</code> no ${escH(s.name)}… ${rxSec(t0)}`); }, 1000);
   say(`Gravando ${files.length} script(s) em <code>${escH(rxDir(n))}</code> no ${escH(s.name)}…`);
   try {
     const r = await rxStart({ server: keyOf(s), lane: 10, kind: "shell", timeout: 120, cmds: await rxUpCmds(rxDir(n), files) }, () => say(`Aguardando o servidor liberar para gravar em <code>${escH(rxDir(n))}</code>…`)); if (!r.ok) throw new Error(r.erro || "não iniciou");
@@ -7385,9 +7391,10 @@ async function rxSaveGen1(){
     const out = String(await call(`/job/out?id=${r.id}`) || ""), bad = rxUpCheck(out, files), pwd = (out.match(/^(\/\S*\/REUSO\/\S+)\s*$/m) || [])[1] || rxDir(n);
     if (j.state === "error" || bad.length) throw new Error(j.error || "não conferem no servidor: " + bad.map((x) => x.name).join(", "));
     RX.saved = { key: keyOf(s), dir: rxDir(n), sigs: Object.fromEntries(files.map((x) => [rxFn(x.name), rxSig([x])])) };
-    say(`✔ ${files.length} script(s) guardados em <code>${escH(pwd)}</code> (${escH(s.name)}). Para rodar à mão no AMOS: <code>run ${escH(pwd)}/&lt;arquivo&gt;.mos</code>`);
+    clearInterval(tick); say(`✔ ${files.length} script(s) guardados em <code>${escH(pwd)}</code> (${escH(s.name)}) em ${rxSec(t0)}. Para rodar à mão no AMOS: <code>run ${escH(pwd)}/&lt;arquivo&gt;.mos</code>`);
     log(`[Reuso 4G] scripts guardados em ${pwd} (${s.name})`);
-  } catch (e) { say(`<span style="color:var(--warn,#c80)">Não consegui guardar os scripts no servidor: ${escH(e.message || e)}</span>`); }
+  } catch (e) { clearInterval(tick); say(`<span style="color:var(--warn,#c80)">Não consegui guardar os scripts no servidor (${rxSec(t0)}): ${escH(e.message || e)}</span>`); }
+  clearInterval(tick);
 }
 async function rxRun(n, sel, halt){
   const sv = ruServer(n), s = servers[sv.i];
@@ -7411,10 +7418,14 @@ async function rxRun(n, sel, halt){
     // o CV DEPOIS roda sempre que algum script rodou (mesmo com a fila parada); o ANTES com erro para tudo
     if (it.last) { if (!RX.items.some((x) => x.script && (x.st === "ok" || x.st === "err"))) { it.st = "skip"; continue; } }
     else if (RX.stop) { it.st = "skip"; continue; }
+    let release = null;
+    if (it.up) { RX.live = `${it.name}: aguardando a gravação feita ao gerar terminar…`; const lv0 = $("rxLive"); if (lv0) lv0.textContent = RX.live;
+      const gate = new Promise((ok) => { release = ok; }), prev = RX.fq || Promise.resolve(); RX.fq = prev.then(() => gate); await prev; }
+    it.t0 = Date.now();
     if (it.up && RX.saved && RX.saved.key === keyOf(s) && RX.saved.dir === dir) it.up = it.up.filter((x) => RX.saved.sigs[rxFn(x.name)] !== rxSig([x]));   // só os que ainda não estão lá
     if (it.up && !it.up.length) {
       it.st = "ok"; it.part = 1; it.msg = `já gravados em ${dir} ao gerar`; it.out = ""; RX.logTxt += `\n===== ${it.name} · ok (já gravados em ${dir} ao gerar) =====\n`;
-      log(`[Reuso 4G] scripts já estavam em ${dir}: não precisou reenviar.`); rxDraw(); continue;
+      log(`[Reuso 4G] scripts já estavam em ${dir}: não precisou reenviar.`); if (release) release(); rxDraw(); continue;
     }
     it.st = "run"; RX.live = `${it.name}: executando…`; rxDraw();
     let body;
@@ -7429,7 +7440,8 @@ async function rxRun(n, sel, halt){
       const r = await rxStart(body, () => { RX.live = `${it.name}: aguardando o servidor liberar (outra execução em andamento nessa sessão)…`; const lv = $("rxLive"); if (lv) lv.textContent = RX.live; }); if (!r.ok) throw new Error(r.erro || "não iniciou");
       RX.job = r.id; let j, since = 0;
       for (;;) { await new Promise((ok) => setTimeout(ok, 1000)); j = await call(`/job?id=${r.id}&since=${since}`);
-        if (j.log && j.log.length) { since += j.log.length; RX.live = `${it.name}: ${String(j.log[j.log.length - 1]).slice(0, 160)}`; const lv = $("rxLive"); if (lv) lv.textContent = RX.live; }
+        if (j.log && j.log.length) { since += j.log.length; RX.live = `${it.name}: ${String(j.log[j.log.length - 1]).slice(0, 160)}`; }
+        { const lv = $("rxLive"); if (lv) lv.textContent = `${RX.live || it.name} · ${rxSec(it.t0)}`; }
         if (it.up) { if (j.total) it.part = Math.max(it.part || 0, (j.step || 0) / j.total); }
         else if (it.script) { try { const lv = await call(`/job/live?id=${r.id}&from=${it.liveLen || 0}`); if (lv && lv.ok) { it.liveLen = lv.from + lv.text.length;
               it.prompts = (it.prompts || 0) + (lv.text.match(new RegExp("\\n" + n.replace(/[.\-]/g, "\\$&") + "> \\S", "g")) || []).length; it.part = Math.max(it.part || 0, Math.min(0.99, (it.prompts - 1) / it.steps)); } } catch (e) {} }
@@ -7446,6 +7458,7 @@ async function rxRun(n, sel, halt){
     } catch (e) { it.st = "err"; it.msg = String(e.message || e); }
     RX.logTxt += `\n===== ${it.name} · ${it.st === "ok" ? "ok" : "ERRO: " + (it.msg || "")}${it.errs ? " · " + it.errs + " linha(s) com erro" : ""} =====\n${it.out}\n`;
     log(`[Reuso 4G] ${it.name}: ${it.st === "ok" ? "ok" : "erro " + (it.msg || "")}${it.errs ? ` (${it.errs} linha(s) com erro na saída)` : ""}`, it.st === "ok" && !it.errs ? "" : "er");
+    if (release) release(); it.dt = rxSec(it.t0); if (it.up && it.st === "ok") it.msg = (it.msg || "") + ` · ${it.dt}`;
     if (it.st === "err" && (halt || it.key === "cv:0" || it.key === "lt" || it.key === "up" || /usuário\/senha/.test(it.msg || ""))) RX.stop = true;
     if (it.cmd && it.st === "ok" && /\b(ERROR|Error|failed|not allowed|already exists)\b/i.test(it.out)) { it.msg = "confira a saída do cvms"; }
     rxDraw();
@@ -7547,7 +7560,7 @@ async function sfPut(files){
   $("sfHome").onclick = () => sfLs("~");
   $("sfReuso").onclick = () => sfLs("~/REUSO");
   $("sfPut").onclick = () => { if (!SF.path) { $("sfSt").textContent = "faça o Login e abra uma pasta."; return; } $("sfFile").click(); };
-  $("sfFile").onchange = async (e) => { await sfPut([...e.target.files]); e.target.value = ""; };
+  $("sfFile").onchange = async (e) => { const fs = [...e.target.files]; e.target.value = ""; const t0 = Date.now(); await rxLock(() => sfPut(fs)); const st = $("sfSt"); if (/enviados/.test(st.textContent)) st.innerHTML += ` em ${rxSec(t0)}`; };
 })();
 window.REUSO4G = { onShow: () => { if (!$("ruEnd")) ruDraw(); }, state: RU };
 ruDraw();
