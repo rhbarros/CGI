@@ -1312,9 +1312,32 @@ hget ^NRCellDU cellLocalId|nRPCI|nRTAC|nCI|secondaryCellOnly|cellState|ssbFreque
   }
 
   // ---------- ePD ----------
+  // eRPD de reuso (PADRAO_ENVIO_CELL): EnodeB Name / Cell Name / eNodebID(DEC) / PCI → mesmo layout da ePD_MACRO_5G (só linhas 5G-)
+  function erpdToEpd(aoa) {
+    const hr = findHeader(aoa, ['ENODEBNAME', 'CELLNAME', 'PCI']); if (hr < 0) return null;
+    const H = aoa[hr], ix = (names) => colIndex(H, names, -1), g = (row, i) => (i >= 0 ? row[i] : '');
+    const c = { regional: ix(['Regional']), uf: ix(['UF']), mun: ix(['Município', 'Municipio']), end: ix(['ENDERECO_ID', 'Endereco ID', 'END_ID']), enb: ix(['EnodeB Name']),
+      cell: ix(['Cell Name']), sector: ix(['Sector']), gnb: ix(['GnbID(DEC)', 'eNodebID(DEC)']), cid: ix(['CEllID(DEC)', 'CellID(DEC)']), tac: ix(['TAC(DEC)']),
+      pci: ix(['NRPCI', 'PCI']), dl: ix(['earfcnDl']), ul: ix(['earfcnUl']), bw: ix(['Largura da Banda(RF)', 'Largura da Banda DL', 'Largura da Banda']) };
+    if (c.enb < 0 || c.cell < 0 || c.pci < 0) return null;
+    const head = ['Regional', 'UF', 'Município', 'ANF', 'ENDERECO_ID', 'Tecnologia', 'Vendor', 'SHORTID', 'EnodeB Name', 'Cell Name', 'Sector', 'Operadora', 'BANDA', 'GnbID(DEC)', 'GnbID(HEX)',
+      'CEllID(DEC)', 'CellId(HEX)', 'ECI(HEX)', 'ECI(DEC)', 'PLMNID', 'NCGI(DEC)', 'ECGI(HEX)', 'TAC(DEC)', 'TAC(HEX)', 'NRPCI', 'earfcnDl', 'earfcnUl', 'Largura da Banda(RF)'];
+    const rows = [head]; let n4 = 0;
+    for (let r = hr + 1; r < aoa.length; r++) {
+      const row = aoa[r] || [], enb = str(g(row, c.enb)), cell = str(g(row, c.cell));
+      if (!/^5G-/i.test(enb) && !/^5G-/i.test(cell)) { if (enb || cell) n4++; continue; }
+      const sid = bareSite(enb || cell.replace(/-\d+-M[A-Z]$/i, '')), o = new Array(head.length).fill('');
+      o[0] = g(row, c.regional); o[1] = g(row, c.uf); o[2] = g(row, c.mun); o[4] = g(row, c.end); o[5] = '5G'; o[7] = sid; o[8] = enb || '5G-' + sid; o[9] = cell; o[10] = g(row, c.sector);
+      o[13] = g(row, c.gnb); o[15] = g(row, c.cid); o[22] = g(row, c.tac); o[24] = g(row, c.pci); o[25] = g(row, c.dl); o[26] = g(row, c.ul); o[27] = str(g(row, c.bw)).replace(/\s*MHz$/i, '');
+      rows.push(o);
+    }
+    if (rows.length < 2) return null;
+    return { aoa: rows, notes: [`Arquivo lido como eRPD de reuso (EnodeB Name/PCI/eNodebID): ${rows.length - 1} célula(s) 5G${n4 ? `, ${n4} linha(s) 4G ignoradas` : ''}.`] };
+  }
   function parseEpd(aoa) {
     const out = { sites: [], warnings: [] };
     const hr = findHeader(aoa, ['SHORTID', 'NRPCI']);
+    if (hr < 0) { const cv = erpdToEpd(aoa); if (cv) { const p = parseEpd(cv.aoa); p.warnings.unshift(...cv.notes); return p; } }
     if (hr < 0) { out.warnings.push('Não achei o cabeçalho da ePD (colunas SHORTID e NRPCI).'); return out; }
     const H = aoa[hr];
     const c = {
