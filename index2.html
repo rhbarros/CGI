@@ -442,7 +442,7 @@ hget ^NRCellDU cellLocalId|nRPCI|nRTAC|nCI|secondaryCellOnly|cellState|ssbFreque
         <fieldset><legend>ENG-SI / TX.xlsx</legend>
           <div class="row"><button class="btn primary" id="xEng">Adicionar ENG-SI (.xlsx)</button><input type="file" id="fxEng" accept=".xlsx,.xlsm,.xls" multiple hidden><button class="btn" id="xEngClr">Limpar</button></div>
           <p class="note" id="xEngSt" style="margin:8px 0 0">Nenhuma ENG-SI carregada. Pode selecionar várias de uma vez.</p>
-          <div class="row" style="margin-top:8px;align-items:center"><input id="xDrvSite" placeholder="Site (ex.: MGEES_0483 ou BA1601)" style="flex:1;min-width:150px"><button class="btn" id="xDrvGo" title="Procura a ENG-SI do site na pasta ENG_SI do Google Drive (também dentro de .zip) e carrega para conferência">Puxar da pasta ENG-SI</button></div>
+          <div class="row" style="margin-top:8px;align-items:center"><textarea id="xDrvSite" rows="2" placeholder="Sites: um ou vários (vírgula, espaço ou um por linha) · ex.: 5G-CASA22, MGEES_0483, BA1601" style="flex:1;min-width:150px;resize:vertical;font-family:inherit"></textarea><button class="btn" id="xDrvGo" title="Procura a ENG-SI do site na pasta ENG_SI do Google Drive (também dentro de .zip) e carrega para conferência">Puxar da pasta ENG-SI</button></div>
           <p class="note" style="margin:6px 0 0"><a id="xDrvLink" href="#" target="_blank" rel="noopener">📂 Abrir a pasta ENG-SI no Drive</a> · <span id="xDrvSt"></span></p>
         </fieldset>
         <fieldset><legend>Kit R68D37 / R3D35</legend>
@@ -4043,42 +4043,51 @@ function xLoadWb(buf, name, msgs){
   return p.sites.map((s) => s.site);
 }
 async function xDrvGo(){
-  const site = String($("xDrvSite").value || "").trim(), st = $("xDrvSt"), c = xDrvCfg(), want = xNorm(site);
-  if (!want) { st.textContent = "informe o nome do site."; return; }
+  const raw = String($("xDrvSite").value || ""), st = $("xDrvSt"), c = xDrvCfg();
+  const wants = [...new Set(raw.split(/[\s,;|]+/).map((x) => x.trim()).filter((x) => xNorm(x).length >= 3))];
+  if (!wants.length) { st.textContent = "informe o nome do site (um ou vários, separados por vírgula, espaço ou um por linha)."; return; }
   if (!c.id) { st.textContent = "pasta ENG-SI não configurada (aba 10 · ⚙ Pasta e chave)."; return; }
   if (!c.key) { st.innerHTML = "falta a chave da API do Drive: configure na aba 10 · ENG-SI (⚙ Pasta e chave). Sem a chave, abra a pasta pelo link, baixe a planilha e use <b>Adicionar ENG-SI</b>."; return; }
   const GD = "https://www.googleapis.com/drive/v3/files", K = encodeURIComponent(c.key), msgs = [];
+  const isX = (f) => /\.(xlsx|xlsm)$/i.test(f.name) || f.mimeType === "application/vnd.google-apps.spreadsheet";
+  const done = new Set(), got = [], files = [], miss = [], unread = [];
   try {
     st.textContent = "consultando a pasta…";
     const all = await xDrvList(c);
-    const isX = (f) => /\.(xlsx|xlsm)$/i.test(f.name) || f.mimeType === "application/vnd.google-apps.spreadsheet";
-    let hits = all.filter((f) => isX(f) && xNorm(f.name).includes(want));
-    let got = [];
-    for (const f of hits.slice(0, 3)) {
-      st.textContent = `baixando ${f.name}…`;
-      const url = f.mimeType === "application/vnd.google-apps.spreadsheet"
-        ? `${GD}/${encodeURIComponent(f.id)}/export?mimeType=${encodeURIComponent("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}&key=${K}`
-        : `${GD}/${encodeURIComponent(f.id)}?alt=media&supportsAllDrives=true&key=${K}`;
-      got = got.concat(xLoadWb(await (await xDrvFetch(url)).arrayBuffer(), f.name, msgs));
-    }
-    if (!hits.length) {   // procura dentro dos .zip da pasta
-      for (const z of all.filter((f) => /\.zip$/i.test(f.name))) {
+    const zips = all.filter((f) => /\.zip$/i.test(f.name));
+    for (let wi = 0; wi < wants.length; wi++) {
+      const site = wants[wi], want = xNorm(site); const pre = `${wi + 1}/${wants.length} · ${site}: `;
+      if (got.some((g) => xNorm(g).includes(want))) continue;          // já veio em planilha de outro site da lista
+      let found = 0, loaded = [];
+      for (const f of all.filter((f) => isX(f) && xNorm(f.name).includes(want)).slice(0, 3)) {
+        found++; if (done.has(f.id)) continue; done.add(f.id);
+        st.textContent = pre + `baixando ${f.name}…`;
+        const url = f.mimeType === "application/vnd.google-apps.spreadsheet"
+          ? `${GD}/${encodeURIComponent(f.id)}/export?mimeType=${encodeURIComponent("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}&key=${K}`
+          : `${GD}/${encodeURIComponent(f.id)}?alt=media&supportsAllDrives=true&key=${K}`;
+        const r = xLoadWb(await (await xDrvFetch(url)).arrayBuffer(), f.name, msgs); loaded = loaded.concat(r); files.push(f.name); if (!r.length) unread.push(f.name);
+      }
+      if (!found) for (const z of zips) {   // procura dentro dos .zip da pasta
         let zip = XDRV.zips[z.id + z.modifiedTime];
-        if (!zip) { st.textContent = `abrindo ${z.name} (${Math.round((+z.size || 0) / 1e6)} MB)…`;
+        if (!zip) { st.textContent = pre + `abrindo ${z.name} (${Math.round((+z.size || 0) / 1e6)} MB)…`;
           zip = XDRV.zips[z.id + z.modifiedTime] = await JSZip.loadAsync(await (await xDrvFetch(`${GD}/${encodeURIComponent(z.id)}?alt=media&supportsAllDrives=true&key=${K}`)).arrayBuffer()); }
-        const names = Object.keys(zip.files).filter((n) => !zip.files[n].dir && /\.(xlsx|xlsm)$/i.test(n) && !/(^|\/)~\$/.test(n) && xNorm(n.split("/").pop()).includes(want));
-        for (const n of names.slice(0, 3)) { hits.push({ name: n.split("/").pop() }); got = got.concat(xLoadWb(await zip.files[n].async("arraybuffer"), n.split("/").pop(), msgs)); }
+        const names = Object.keys(zip.files).filter((n) => !zip.files[n].dir && /\.(xlsx|xlsm)$/i.test(n) && !/(^|\/)~\$/.test(n) && xNorm(n.split("/").pop()).includes(want)).slice(0, 3);
+        for (const n of names) { found++; const k = z.id + ":" + n; if (done.has(k)) continue; done.add(k); const nm = n.split("/").pop();
+          const r = xLoadWb(await zip.files[n].async("arraybuffer"), nm, msgs); loaded = loaded.concat(r); files.push(nm); if (!r.length) unread.push(nm); }
         if (names.length) break;
       }
+      if (!found) miss.push(site); got.push(...loaded);
     }
     $("xMsg").innerHTML = msgs.map((m) => `<div class="msg warn">${escH(m)}</div>`).join("");
-    if (!hits.length) { st.textContent = `nenhuma ENG-SI com "${site}" no nome na pasta (${all.length} arquivo(s)).`; return; }
-    st.textContent = got.length ? `carregado de ${hits.slice(0, 3).map((h) => h.name).join(", ")}: ${[...new Set(got)].join(", ")}` : `achei ${hits.map((h) => h.name).join(", ")}, mas não reconheci a aba PROJETO LÓGICO.`;
+    const okSites = [...new Set(got)];
+    st.innerHTML = (okSites.length ? `carregado(s) ${okSites.length} site(s) de ${files.length} planilha(s): <b>${escH(okSites.join(", "))}</b>` : "nada carregado")
+      + (miss.length ? ` · <span style="color:var(--warn,#c80)">sem ENG-SI na pasta: ${escH(miss.join(", "))}</span>` : "")
+      + (unread.length ? ` · sem aba PROJETO LÓGICO reconhecida: ${escH(unread.join(", "))}` : "");
     engStatus(); render();
-    const sel = $("xPvSite"); if (sel && got.length) { const g0 = got.find((x) => xNorm(x).includes(want)) || got[0]; const o = [...sel.options].find((x) => xNorm(x.value) === xNorm(g0)); if (o) { sel.value = o.value; sel.dispatchEvent(new Event("change")); } }
+    const sel = $("xPvSite"); if (sel && okSites.length) { const w0 = xNorm(wants[0]); const g0 = okSites.find((x) => xNorm(x).includes(w0)) || okSites[0]; const o = [...sel.options].find((x) => xNorm(x.value) === xNorm(g0)); if (o) { sel.value = o.value; sel.dispatchEvent(new Event("change")); } }
   } catch (e) { st.textContent = "não deu para ler a pasta: " + (e.message || e) + (/referer|blocked|API key/i.test(String(e.message)) ? " (a chave precisa aceitar este site)" : ""); }
 }
-$("xDrvGo").onclick = xDrvGo; $("xDrvSite").onkeydown = (e) => { if (e.key === "Enter") xDrvGo(); };
+$("xDrvGo").onclick = xDrvGo; $("xDrvSite").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); xDrvGo(); } };
 function engStatus(){
   $("xEngSt").innerHTML = XS.engs.length ? `${XS.engs.length} site(s): ` + XS.engs.map((s) => `<span class="pill cy">${escH(s.site)}</span>`).join(" ") : "Nenhuma ENG-SI carregada. Pode selecionar várias de uma vez.";
 }
