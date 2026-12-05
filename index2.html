@@ -7277,7 +7277,7 @@ function rxDraw(){
     </div>
     ${RX.items.length ? `<div id="rxBar" style="position:relative;height:18px;border:1px solid var(--border2);border-radius:9px;overflow:hidden;margin-top:8px"><i style="position:absolute;left:0;top:0;bottom:0;width:${rxPct()}%;background:linear-gradient(90deg,rgba(0,212,255,.35),rgba(0,212,255,.6));transition:width .4s"></i><span style="position:relative;display:block;text-align:center;font-size:11px;line-height:16px">${rxPct()}%</span></div>` : ""}
     <div id="rxConfirm"></div><div id="rxLive" class="note mono" style="margin-top:6px">${RX.running && RX.live ? escH(RX.live) : ""}</div>
-    ${RX.items.some((x) => x.cmd) ? `<div class="note" style="margin-top:6px">${RX.items.filter((x) => x.cmd).map((x) => `<code>${escH(x.name)}</code>: ${x.st === "run" ? "⏳ rodando" : x.st === "ok" ? "✔ ok" + (x.msg ? " · " + escH(x.msg) : "") : x.st === "err" ? "✖ " + escH(x.msg || "erro") : x.st === "skip" ? "não rodou" : "na fila"}`).join(" · ")}</div>` : `<div class="note" style="margin-top:6px">Primeiro entra no nó (<code>lt all</code>, usuário rbs e a senha da regional do site cadastrada na aba 07); antes do primeiro script roda <code>${escH(RX_CV[0])}</code> e depois do último <code>${escH(RX_CV[1])}</code>.</div>`}
+    ${RX.items.some((x) => x.cmd || x.up) ? `<div class="note" style="margin-top:6px">${RX.items.filter((x) => (x.cmd || x.up) && !x.script).map((x) => `<code>${escH(x.name)}</code>: ${x.st === "run" ? "⏳ rodando" : x.st === "ok" ? "✔ ok" + (x.msg ? " · " + escH(x.msg) : "") : x.st === "err" ? "✖ " + escH(x.msg || "erro") : x.st === "skip" ? "não rodou" : "na fila"}`).join(" · ")}</div>` : `<div class="note" style="margin-top:6px">Primeiro entra no nó (<code>lt all</code>, usuário rbs e a senha da regional do site cadastrada na aba 07); antes do primeiro script roda <code>${escH(RX_CV[0])}</code> e depois do último <code>${escH(RX_CV[1])}</code>.</div>`}
     ${RX.items.filter((x) => x.out).map((x) => `<details><summary class="note" style="cursor:pointer">saída · ${escH(x.name)}</summary><pre class="stpre">${escH(x.out.slice(-60000))}</pre></details>`).join("")}`;
   P.innerHTML = h;
   const pick = $("rxPick"); if (pick) { pick.onclick = () => $("rxFile").click(); $("rxFile").onchange = async (e) => { await rxAdd([...e.target.files]); e.target.value = ""; }; }
@@ -7325,14 +7325,27 @@ async function rxRun(n, sel, halt){
   log(`[Reuso 4G] executando ${sel.length} script(s) em ${n} (${s.name}): ${sel.map((f) => f.name).join(", ")}`, "cmd");
   RX.items.forEach((x) => { x.w = Math.max(1, Math.ceil(x.text.split("\n").filter((l) => l.trim() && !l.trim().startsWith("//")).length / 25)); });
   RX.items.unshift({ key: "cv:0", name: RX_CV[0], cmd: RX_CV[0], st: "wait", out: "" });
-  RX.items.unshift({ key: "lt", name: "entrar no nó (lt all)", cmd: "lt all", st: "wait", out: "", w: 2 }); RX.items.push({ key: "cv:1", name: RX_CV[1], cmd: RX_CV[1], st: "wait", out: "", last: true }); rxDraw();
+  RX.items.unshift({ key: "lt", name: "entrar no nó (lt all)", cmd: "lt all", st: "wait", out: "", w: 2 });
+  // os scripts vão antes para o servidor (shell à parte): o AMOS abre uma vez só, faz o login no lt all e roda tudo na mesma sessão
+  const dir = "~/.enmhelper/reuso_" + n.replace(/[^\w\-]/g, "_"), fn = (x) => x.replace(/[^\w.\-]/g, "_");
+  RX.items.filter((x) => !x.cmd).forEach((x) => { x.cmd = "run " + dir + "/" + fn(x.name); x.script = true; });
+  RX.items.unshift({ key: "up", name: "enviar os scripts ao servidor", st: "wait", out: "", w: 1, up: RX.items.filter((x) => x.script) }); RX.items.push({ key: "cv:1", name: RX_CV[1], cmd: RX_CV[1], st: "wait", out: "", last: true }); rxDraw();
   for (const it of RX.items) {
     // o CV DEPOIS roda sempre que algum script rodou (mesmo com a fila parada); o ANTES com erro para tudo
-    if (it.last) { if (!RX.items.some((x) => !x.cmd && (x.st === "ok" || x.st === "err"))) { it.st = "skip"; continue; } }
+    if (it.last) { if (!RX.items.some((x) => x.script && (x.st === "ok" || x.st === "err"))) { it.st = "skip"; continue; } }
     else if (RX.stop) { it.st = "skip"; continue; }
-    it.st = "run"; RX.live = `${it.name}: ${it.cmd ? "executando…" : "enviando…"}`; rxDraw();
-    const body = Object.assign({ node: n, cmds: it.cmd ? [it.cmd] : [] }, it.cmd ? {} : { upload: { name: it.name.replace(/[^\w.\-]/g, "_"), text: it.text } }, cr, nodeOpts(), { server: keyOf(s), lane: 6, keepOpen: true, confirmWrites: true, timeout: it.cmd ? 600 : 3600 });
-    if (sv.ip) { body.openCmd = `amos ${sv.ip}`; body.switchCmd = `!amos ${sv.ip}`; }
+    it.st = "run"; RX.live = `${it.name}: executando…`; rxDraw();
+    let body;
+    if (it.up) {   // grava cada .mos em ~/.enmhelper/reuso_<nó>/ por base64 em pedaços (shell da lane 9, sem mexer no AMOS)
+      const b64 = (t) => { const u = new TextEncoder().encode(t.replace(/\r\n?/g, "\n")); let bin = ""; for (let i = 0; i < u.length; i += 8192) bin += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return btoa(bin); };
+      const cmds = [`mkdir -p ${dir}`];
+      it.up.forEach((x) => { const p = dir + "/" + fn(x.name), B = b64(x.text.endsWith("\n") ? x.text : x.text + "\n"); cmds.push(`: > ${p}`); for (let i = 0; i < B.length; i += 3000) cmds.push(`printf %s '${B.slice(i, i + 3000)}' | base64 -d >> ${p}`); });
+      cmds.push(`cd ${dir} && wc -l ${it.up.map((x) => fn(x.name)).join(" ")}; cd ~`);
+      body = { server: keyOf(s), lane: 9, kind: "shell", timeout: 120, cmds };
+    } else {
+      body = Object.assign({ node: n, cmds: [it.cmd] }, cr, nodeOpts(), { server: keyOf(s), lane: 6, keepOpen: true, confirmWrites: true, timeout: it.script ? 3600 : 600 });
+      if (sv.ip) { body.openCmd = `amos ${sv.ip}`; body.switchCmd = `!amos ${sv.ip}`; }
+    }
     try {
       const r = await call("/job", body); if (!r.ok) throw new Error(r.erro || "não iniciou");
       RX.job = r.id; let j, since = 0;
@@ -7344,15 +7357,18 @@ async function rxRun(n, sel, halt){
       it.out = String(await call(`/job/out?id=${r.id}`) || "");
       it.errs = (it.out.match(/^.*\b(ERROR|Error:|Failed|FAILED|not found)\b.*$/gm) || []).length;
       if (j.state === "error") { it.st = "err"; it.msg = j.error || "erro no helper"; } else it.st = "ok";
+      if (it.up && it.st === "ok") { const bad = it.up.filter((x) => { const m = it.out.match(new RegExp("^\\s*(\\d+)\\s+" + fn(x.name).replace(/[.\-]/g, "\\$&") + "\\s*$", "m")); return !m || +m[1] !== (x.text.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n").length); });
+        if (bad.length) { it.st = "err"; it.msg = "arquivo(s) não conferem no servidor: " + bad.map((x) => x.name).join(", "); } else it.msg = `${it.up.length} arquivo(s) em ${dir}`; it.out = it.out.split("\n").filter((l) => !/base64 -d|^\s*$/.test(l)).slice(-80).join("\n"); }
+      if (!it.up && /Wrong Password or Username|Unable to connect to \d|remote username contains invalid/i.test(it.out)) { it.st = "err"; it.msg = "não entrou no nó (usuário/senha)"; }
     } catch (e) { it.st = "err"; it.msg = String(e.message || e); }
     RX.logTxt += `\n===== ${it.name} · ${it.st === "ok" ? "ok" : "ERRO: " + (it.msg || "")}${it.errs ? " · " + it.errs + " linha(s) com erro" : ""} =====\n${it.out}\n`;
     log(`[Reuso 4G] ${it.name}: ${it.st === "ok" ? "ok" : "erro " + (it.msg || "")}${it.errs ? ` (${it.errs} linha(s) com erro na saída)` : ""}`, it.st === "ok" && !it.errs ? "" : "er");
-    if (it.st === "err" && (halt || it.key === "cv:0" || it.key === "lt")) RX.stop = true;
+    if (it.st === "err" && (halt || it.key === "cv:0" || it.key === "lt" || it.key === "up" || /usuário\/senha/.test(it.msg || ""))) RX.stop = true;
     if (it.cmd && it.st === "ok" && /\b(ERROR|Error|failed|not allowed|already exists)\b/i.test(it.out)) { it.msg = "confira a saída do cvms"; }
     rxDraw();
   }
   RX.running = false; RX.job = null; RX.live = "";
-  const sc = RX.items.filter((x) => !x.cmd), ok = sc.filter((x) => x.st === "ok").length; rxDraw();
+  const sc = RX.items.filter((x) => x.script), ok = sc.filter((x) => x.st === "ok").length; rxDraw();
   $("rxMsg").textContent = `${rxPct()}% · ${ok}/${sc.length} script(s) executado(s) · entrada no nó: ${(RX.items.find((x) => x.key === "lt") || {}).st} · CV antes: ${(RX.items.find((x) => x.key === "cv:0") || {}).st} · CV depois: ${(RX.items.find((x) => x.key === "cv:1") || {}).st}` + (RX.items.some((x) => x.st === "skip") ? " · fila parada" : "") + ". Baixe o log ou confira a saída abaixo.";
 }
 window.REUSO4G = { onShow: () => { if (!$("ruEnd")) ruDraw(); }, state: RU };
