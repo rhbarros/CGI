@@ -2550,6 +2550,7 @@ function rsInfoHtml(site){
 }
 function renderSiteDetail(site){
   setTimeout(function(){try{anatelFinFill();}catch(e){}},0);
+  setTimeout(function(){try{txFinFill();}catch(e){}},0);
   var techs=siteTechs(site).sort();
   var freqByTech={};
   site.cells.forEach(function(c){var t=c.tech||'?';if(!freqByTech[t])freqByTech[t]={};if(c.freq||c.larg)freqByTech[t][(c.freq||'—')+' / '+(c.larg||'—')+' MHz']=1;});
@@ -2592,6 +2593,7 @@ function renderSiteDetail(site){
     '<div style="margin:5px 0;">'+chips+'</div>'+
     (site.oper&&site.oper.toUpperCase()!=='TIM'?'<div style="margin-top:5px;"><span style="background:rgba(236,72,153,.12);color:#ec4899;border:1px solid rgba(236,72,153,.25);padding:3px 10px;border-radius:12px;font-size:10px;font-weight:700;">📡 RAN: '+site.oper+'</span></div>':'')+
     rsInfoHtml(site)+
+    '<div class="fin-tx" data-id="'+escXml(site.id)+'" style="margin-top:6px;font-size:10px;"></div>'+
     '<div style="font-size:10px;color:var(--text3);font-family:\'DM Mono\',monospace;margin-top:6px;">📍 '+(site.lat||'—')+' / '+(site.lon||'—')+'</div>'+
     '<div class="fin-anatel" data-lat="'+escXml(String(site.lat||''))+'" data-lon="'+escXml(String(site.lon||''))+'" style="font-size:10px;font-family:\'DM Mono\',monospace;color:var(--text2);margin-top:6px;line-height:1.9;"></div>'+
     (freqLines?'<div style="font-size:10px;font-family:\'DM Mono\',monospace;color:var(--text3);margin-top:6px;line-height:1.8;">📊 FREQ/LARG:<br>'+freqLines+'</div>':'')+
@@ -4104,6 +4106,28 @@ function anatelFill(lat,lon){
 }
 // ── Busca: operadoras na mesma coordenada do site (ERBs ANATEL) ──────────────
 var ANATEL_FIN_RAIO=50;
+// ── TX do site (tx/TX_TIM.csv: Meio TX_Meta e Classif Site por Endereço ID = STATION ID) ──
+var TXDB={st:'',map:{},cb:[]};
+function txLoad(cb){
+  if(TXDB.st==='ok'||TXDB.st==='err'){cb();return;} TXDB.cb.push(cb); if(TXDB.st==='loading')return; TXDB.st='loading';
+  fetch('tx/TX_TIM.csv',{cache:'no-cache'}).then(function(r){if(!r.ok)throw new Error(r.status);return r.text();}).then(function(t){
+    var L=t.split(/\r?\n/);for(var i=1;i<L.length;i++){var p=L[i].split(';');if(p[0])TXDB.map[p[0].toUpperCase()]=[p[1]||'',p[2]||''];}
+    TXDB.st='ok';
+  }).catch(function(){TXDB.st='err';}).then(function(){var c=TXDB.cb;TXDB.cb=[];for(var k=0;k<c.length;k++)try{c[k]();}catch(e){}});
+}
+function txFinFill(){
+  var els=document.querySelectorAll('.fin-tx');if(!els.length)return;
+  if(TXDB.st!=='ok'&&TXDB.st!=='err'){txLoad(txFinFill);return;}
+  for(var i=0;i<els.length;i++){
+    var el=els[i],v=TXDB.map[String(el.getAttribute('data-id')||'').toUpperCase()];
+    if(TXDB.st==='err'){el.innerHTML='<span style="color:var(--text3);">TX: tx/TX_TIM.csv não encontrado.</span>';continue;}
+    if(!v){el.innerHTML='<span style="color:var(--text3);">🔗 TX: site não consta na base TX_TIM.</span>';continue;}
+    var mc=/^FO/.test(v[0])?'#10b981':/^MW/.test(v[0])?'#3b82f6':/^SAT/.test(v[0])?'#f59e0b':/^RS/.test(v[0])?'#ec4899':'#9090a8';
+    var st='display:inline-block;margin:0 4px 0 0;padding:3px 10px;border-radius:12px;font-weight:700;';
+    el.innerHTML='<span style="'+st+'background:'+mc+'1f;color:'+mc+';border:1px solid '+mc+'55;" title="Meio TX_Meta (TX_TIM)">🔗 Meio TX: '+escXml(v[0]||'—')+'</span>'+
+      '<span style="'+st+'background:rgba(139,92,246,.12);color:#8b5cf6;border:1px solid rgba(139,92,246,.3);" title="Classif Site (TX_TIM)">🏷️ '+escXml(v[1]||'—')+'</span>';
+  }
+}
 function anatelFinFill(){
   var els=document.querySelectorAll('.fin-anatel');if(!els.length)return;
   if(ANATEL.st!=='ok'){
