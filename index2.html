@@ -810,6 +810,21 @@ hget ^NRCellDU cellLocalId|nRPCI|nRTAC|nCI|secondaryCellOnly|cellState|ssbFreque
       <div class="row" style="margin:0"><label class="note" style="margin:0"><input type="checkbox" id="ossNRem" checked> lembrar neste navegador</label><button class="btn" id="ossNShow">Mostrar senhas</button><span class="note" id="ossNInfo"></span></div>
     </section>
 
+    <section class="panel" id="sfPanel">
+      <div class="ph"><span class="step">⇅</span><h2>Arquivos do servidor (SFTP)</h2><p>Mesmo acesso do WinSCP: abre a sessão no servidor e lista as pastas. Clique numa pasta para entrar; nos arquivos, ⬇ baixa. A senha vai só para o helper (memória).</p></div>
+      <div class="row" style="align-items:flex-end;gap:8px;flex-wrap:wrap">
+        <label class="note" style="display:flex;flex-direction:column;gap:3px;margin:0">Sessão<select id="sfSess" style="min-width:170px"></select></label>
+        <label class="note" style="display:flex;flex-direction:column;gap:3px;margin:0">Host<input id="sfHost" style="width:130px"></label>
+        <label class="note" style="display:flex;flex-direction:column;gap:3px;margin:0">Porta<input id="sfPort" style="width:64px"></label>
+        <label class="note" style="display:flex;flex-direction:column;gap:3px;margin:0">Usuário<input id="sfUser" style="width:110px" autocomplete="off" spellcheck="false"></label>
+        <label class="note" style="display:flex;flex-direction:column;gap:3px;margin:0">Senha<input id="sfPwd" type="password" style="width:140px" autocomplete="off" placeholder="(se não estiver logado)"></label>
+        <button class="btn primary" id="sfLogin">Login</button><span class="note" id="sfSt" style="margin:0"></span>
+      </div>
+      <div class="row" style="margin-top:8px;gap:6px;align-items:center"><button class="btn" id="sfUp" title="Pasta acima">↑</button><button class="btn" id="sfHome" title="Pasta do usuário">⌂</button><input id="sfPath" style="flex:1;min-width:220px;font-family:var(--f-mono)" placeholder="/home/shared/…"><button class="btn" id="sfGo">Abrir</button><button class="btn" id="sfReuso" title="/home/shared/&lt;usuário&gt;/REUSO">REUSO</button>
+        <button class="btn" id="sfPut" title="Envia arquivos de texto (.mos/.txt/.xml…) para a pasta aberta">⬆ Enviar arquivo</button><input type="file" id="sfFile" multiple hidden></div>
+      <div id="sfList" style="margin-top:8px;max-height:420px;overflow:auto"></div>
+    </section>
+
     <section class="panel">
       <div class="ph"><span class="step">3</span><h2>Execução <span class="note" id="ossTabName" style="margin:0;font-weight:400"></span></h2></div>
       <div class="oss-prog"><span id="ossBar" style="width:0"></span></div>
@@ -7412,6 +7427,101 @@ async function rxRun(n, sel, halt){
   const sc = RX.items.filter((x) => x.script), ok = sc.filter((x) => x.st === "ok").length; rxDraw();
   $("rxMsg").textContent = `${rxPct()}% · ${ok}/${sc.length} script(s) executado(s) · entrada no nó: ${(RX.items.find((x) => x.key === "lt") || {}).st} · CV antes: ${(RX.items.find((x) => x.key === "cv:0") || {}).st} · CV depois: ${(RX.items.find((x) => x.key === "cv:1") || {}).st}` + (RX.items.some((x) => x.st === "skip") ? " · fila parada" : "") + ". Baixe o log ou confira a saída abaixo.";
 }
+
+// ================= Aba 07 · Arquivos do servidor (SFTP, como no WinSCP): login + navegação pelas pastas pela sessão SSH do helper =================
+const SF = { sess: [{ name: "ENM 4G TSP CVOA", host: "10.216.154.6", port: 5022, user: "T3578033" }], path: "", list: [], busy: false };
+try { const c = JSON.parse(localStorage.getItem("eriSftp") || "null"); if (c && c.sess) SF.sess = c.sess; if (c && c.path) SF.path = c.path; } catch (e) {}
+const sfSave = () => { try { localStorage.setItem("eriSftp", JSON.stringify({ sess: SF.sess, path: SF.path })); } catch (e) {} };
+const sfCur = () => SF.sess[+($("sfSess") || {}).value || 0] || SF.sess[0];
+const sfKey = (x) => `${String(x.host).trim()}:${+x.port || 22}`;
+const sfQ = (p) => "'" + String(p).replace(/'/g, "'\\''") + "'";
+function sfFill(){ const sel = $("sfSess"); if (!sel) return; const i = +sel.value || 0;
+  sel.innerHTML = SF.sess.map((x, k) => `<option value="${k}"${k === i ? " selected" : ""}>${escH(x.name)}</option>`).join("");
+  const x = sfCur(); $("sfHost").value = x.host; $("sfPort").value = x.port; $("sfUser").value = x.user || ""; if (!$("sfPath").value) $("sfPath").value = SF.path || ""; }
+function sfLogged(x){ return SS.some((z) => z.key === sfKey(x) && z.logged); }
+async function sfLogin(){
+  const x = sfCur(); x.host = $("sfHost").value.trim(); x.port = +$("sfPort").value || 22; x.user = $("sfUser").value.trim(); sfSave();
+  const st = $("sfSt");
+  if (!sfLogged(x)) {
+    const pw = $("sfPwd").value; if (!x.user || !pw) { st.textContent = "informe usuário e senha."; return; }
+    st.textContent = `conectando em ${x.host}:${x.port}…`;
+    try { const r = await call("/login", { host: x.host, port: x.port, user: x.user, pwd: pw, name: x.name }); $("sfPwd").value = "";
+      if (!r.ok) { st.innerHTML = `<span style="color:var(--bad,#e55)">✖ falha no login: ${escH(r.erro || "")}</span>`; log(`[SFTP] ${x.name}: falha no login: ${r.erro}`, "er"); return; }
+      log(`[SFTP] ${x.name} conectado (${x.host}:${x.port}) como ${x.user}.`, "ok");
+    } catch (e) { st.textContent = "helper: " + (e.message || e); return; }
+    try { await status(); } catch (e) {}
+    for (let k = 0; k < 10 && !sfLogged(x); k++) { await new Promise((ok) => setTimeout(ok, 300)); try { await status(); } catch (e) {} }
+  }
+  st.innerHTML = `<span style="color:var(--ok,#3c3)">✔ conectado</span> · ${escH(x.user)}@${escH(x.host)}:${x.port}`;
+  sfLs($("sfPath").value.trim() || SF.path || "~");
+}
+async function sfShell(cmd, timeout){
+  const x = sfCur();
+  const r = await call("/job", { server: sfKey(x), lane: 9, kind: "shell", timeout: timeout || 120, cmds: [cmd] }); if (!r.ok) throw new Error(r.erro || "não iniciou");
+  let j; for (;;) { await new Promise((ok) => setTimeout(ok, 500)); j = await call(`/job?id=${r.id}&since=0`); if (j.state !== "running" && j.state !== "ask") break; }
+  const out = String(await call(`/job/out?id=${r.id}`) || ""); if (j.state === "error") throw new Error(j.error || "erro no helper"); return out;
+}
+async function sfLs(p){
+  if (SF.busy) return; SF.busy = true; const L = $("sfList"); L.innerHTML = `<div class="note">listando ${escH(p)}…</div>`;
+  try {
+    const out = await sfShell(`cd ${p === "~" || p.startsWith("~/") ? p : sfQ(p)} 2>&1 && printf '__LS%sB__\\n' X && pwd && LC_ALL=C ls -la --time-style='+%Y-%m-%d %H:%M' 2>&1; printf '__LS%sE__\\n' X`);
+    const a = out.lastIndexOf("__LSXB__"), b = out.lastIndexOf("__LSXE__");
+    if (a < 0 || b < a) throw new Error((out.replace(/__LS%sE__|printf.*$/gm, "").trim().split("\n").filter((l) => /No such|Permission|denied|not a dir/i.test(l))[0]) || "pasta não encontrada ou sem permissão");
+    const lines = out.slice(a + 8, b).replace(/\r/g, "").split("\n").map((l) => l.trimEnd()).filter(Boolean);
+    const cwd = lines.shift(); SF.path = cwd; sfSave(); $("sfPath").value = cwd;
+    SF.list = lines.map((l) => { const m = l.match(/^([dlcbps-])[rwxsStT-]{9}\S*\s+\d+\s+(\S+)\s+\S+\s+(\d+)\s+(\d{4}-\d\d-\d\d \d\d:\d\d)\s+(.+)$/); if (!m) return null;
+      let name = m[5], link = ""; if (m[1] === "l") { const k = name.indexOf(" -> "); if (k > 0) { link = name.slice(k + 4); name = name.slice(0, k); } }
+      return { t: m[1], owner: m[2], size: +m[3], date: m[4], name, link }; }).filter((x) => x && x.name !== "." && x.name !== "..");
+    SF.list.sort((x, y) => ((y.t === "d" || y.t === "l") - (x.t === "d" || x.t === "l")) || x.name.localeCompare(y.name, undefined, { numeric: true }));
+    sfDraw();
+  } catch (e) { L.innerHTML = `<div class="msg bad">${escH(e.message || e)}</div>`; }
+  SF.busy = false;
+}
+function sfSize(n){ return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n >= 1024 ? (n / 1024).toFixed(1) + " KB" : n + " B"; }
+function sfDraw(){
+  const L = $("sfList"); const join = (n) => (SF.path === "/" ? "" : SF.path) + "/" + n;
+  L.innerHTML = `<div class="note" style="margin-bottom:4px">${escH(SF.path)} · ${SF.list.filter((x) => x.t === "d").length} pasta(s), ${SF.list.filter((x) => x.t !== "d").length} arquivo(s)</div>
+    <table class="sttbl"><thead><tr><th>Nome</th><th>Tamanho</th><th>Modificado</th><th>Dono</th><th></th></tr></thead><tbody>
+    <tr><td class="mono"><a href="#" data-sfcd="..">📁 ..</a></td><td></td><td></td><td></td><td></td></tr>
+    ${SF.list.map((x) => `<tr><td class="mono">${x.t === "d" || x.t === "l" ? `<a href="#" data-sfcd="${escH(x.name)}">📁 ${escH(x.name)}</a>${x.link ? ` <span class="note">→ ${escH(x.link)}</span>` : ""}` : `📄 ${escH(x.name)}`}</td>
+      <td>${x.t === "d" ? "" : sfSize(x.size)}</td><td class="note">${escH(x.date)}</td><td class="note">${escH(x.owner)}</td>
+      <td>${x.t === "-" ? `<button class="btn" data-sfget="${escH(join(x.name))}" title="Baixar">⬇</button>` : ""}</td></tr>`).join("")}</tbody></table>`;
+  L.querySelectorAll("[data-sfcd]").forEach((el) => el.onclick = (e) => { e.preventDefault(); const n = el.dataset.sfcd; sfLs(n === ".." ? SF.path.replace(/\/[^/]+\/?$/, "") || "/" : join(n)); });
+  L.querySelectorAll("[data-sfget]").forEach((el) => el.onclick = () => sfGet(el.dataset.sfget));
+}
+async function sfGet(p){   // baixa pelo shell (base64), igual ao sftp:// da aba 07
+  const st = $("sfSt"), name = p.split("/").pop(); st.textContent = `baixando ${name}…`;
+  try {
+    const out = await sfShell(`printf '__SF%sB__\\n' TP; base64 -w0 ${sfQ(p)} 2>&1; printf '\\n__SF%sE__\\n' TP`, 900);
+    const a = out.lastIndexOf("__SFTPB__"), b = out.lastIndexOf("__SFTPE__"), body = a >= 0 && b > a ? out.slice(a + 9, b).replace(/\s+/g, "") : "";
+    if (!body || !/^[A-Za-z0-9+\/=]+$/.test(body)) throw new Error((a >= 0 && b > a ? out.slice(a + 9, b) : out.slice(-200)).trim() || "sem resposta");
+    const bin = atob(body), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    await offer([{ name, data: u8 }], st); log(`[SFTP] ${p} baixado (${sfSize(u8.length)}).`);
+  } catch (e) { st.textContent = `não consegui baixar ${name}: ${e.message || e}`; }
+}
+async function sfPut(files){
+  const x = sfCur(); if (!SF.path) return; const st = $("sfSt"); const txt = [];
+  for (const f of files) { if (f.size > 5e6) { st.textContent = `${f.name}: grande demais (máx. 5 MB).`; continue; } txt.push({ name: f.name, text: await f.text() }); }
+  if (!txt.length) return; st.textContent = `enviando ${txt.length} arquivo(s) para ${SF.path}…`;
+  try { const r = await call("/job", { server: sfKey(x), lane: 9, kind: "shell", timeout: 120, cmds: await rxUpCmds(sfQ(SF.path), txt) }); if (!r.ok) throw new Error(r.erro || "não iniciou");
+    let j; for (;;) { await new Promise((ok) => setTimeout(ok, 600)); j = await call(`/job?id=${r.id}&since=0`); if (j.state !== "running" && j.state !== "ask") break; }
+    const out = String(await call(`/job/out?id=${r.id}`) || ""), bad = rxUpCheck(out, txt);
+    st.innerHTML = bad.length ? `<span style="color:var(--warn,#c80)">não conferem: ${escH(bad.map((y) => y.name).join(", "))}</span>` : `✔ ${txt.length} arquivo(s) enviados para ${escH(SF.path)}`;
+  } catch (e) { st.textContent = "erro ao enviar: " + (e.message || e); }
+  sfLs(SF.path);
+}
+(function(){
+  if (!$("sfPanel")) return; sfFill();
+  $("sfSess").onchange = () => { $("sfPath").value = ""; sfFill(); };
+  ["sfHost", "sfPort", "sfUser"].forEach((id) => $(id).onchange = () => { const x = sfCur(); x.host = $("sfHost").value.trim(); x.port = +$("sfPort").value || 22; x.user = $("sfUser").value.trim(); sfSave(); });
+  $("sfLogin").onclick = sfLogin; $("sfPwd").onkeydown = (e) => { if (e.key === "Enter") sfLogin(); };
+  $("sfGo").onclick = () => sfLs($("sfPath").value.trim() || "~"); $("sfPath").onkeydown = (e) => { if (e.key === "Enter") sfLs($("sfPath").value.trim() || "~"); };
+  $("sfUp").onclick = () => sfLs((SF.path || "/").replace(/\/[^/]+\/?$/, "") || "/");
+  $("sfHome").onclick = () => sfLs("~");
+  $("sfReuso").onclick = () => sfLs("~/REUSO");
+  $("sfPut").onclick = () => { if (!SF.path) { $("sfSt").textContent = "faça o Login e abra uma pasta."; return; } $("sfFile").click(); };
+  $("sfFile").onchange = async (e) => { await sfPut([...e.target.files]); e.target.value = ""; };
+})();
 window.REUSO4G = { onShow: () => { if (!$("ruEnd")) ruDraw(); }, state: RU };
 ruDraw();
 
