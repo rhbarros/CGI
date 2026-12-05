@@ -7349,10 +7349,14 @@ async function rxUpCmds(dir, files){   // grava cada .mos por base64 (gzip) em p
     return u8b64(new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer())); };
   const cmds = [`mkdir -p ${dir}`];
   for (const x of files) { const p = dir + "/" + rxFn(x.name), t = x.text.replace(/\r\n?/g, "\n"), B = await pack(t.endsWith("\n") ? t : t + "\n");
-    cmds.push(`: > ${p}.b64`); for (let i = 0; i < B.length; i += 3000) cmds.push(`printf %s '${B.slice(i, i + 3000)}' >> ${p}.b64`);
+    cmds.push(`: > ${p}.b64`); for (let i = 0; i < B.length; i += 3200) cmds.push(`printf %s '${B.slice(i, i + 3200)}' >> ${p}.b64`);
     cmds.push(gz ? `base64 -d ${p}.b64 | gunzip > ${p} && rm -f ${p}.b64` : `base64 -d ${p}.b64 > ${p} && rm -f ${p}.b64`); }
-  cmds.push(`cd ${dir} && pwd && wc -l ${files.map((x) => rxFn(x.name)).join(" ")}; cd ~`);
-  return cmds;
+  // junta os comandos em linhas de até ~3500 caracteres (limite do terminal ~4096): bem menos idas e voltas no shell
+  const out = []; let cur = "";
+  for (const c of cmds) { if (cur && cur.length + c.length + 4 > 3500) { out.push(cur); cur = ""; } cur = cur ? cur + " && " + c : c; }
+  if (cur) out.push(cur);
+  out.push(`cd ${dir} && pwd && wc -l ${files.map((x) => rxFn(x.name)).join(" ")}; cd ~`);
+  return out;
 }
 function rxUpCheck(out, files){ return files.filter((x) => { const m = out.match(new RegExp("^\\s*(\\d+)\\s+" + rxFn(x.name).replace(/[.\-]/g, "\\$&") + "\\s*$", "m"));
   return !m || +m[1] !== (x.text.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n").length); }); }
@@ -7369,7 +7373,7 @@ async function rxSaveGen1(){
   if (!s || !s.host || !SS.some((x) => x.key === keyOf(s) && x.logged)) { say(`Para guardar os scripts em <code>${escH(rxDir(n))}</code> no servidor, faça o login na aba 07 e gere de novo (ou use o botão Executar, que também grava).`); return; }
   say(`Gravando ${files.length} script(s) em <code>${escH(rxDir(n))}</code> no ${escH(s.name)}…`);
   try {
-    const r = await rxStart({ server: keyOf(s), lane: 11, kind: "shell", timeout: 120, cmds: await rxUpCmds(rxDir(n), files) }, () => say(`Aguardando o servidor liberar para gravar em <code>${escH(rxDir(n))}</code>…`)); if (!r.ok) throw new Error(r.erro || "não iniciou");
+    const r = await rxStart({ server: keyOf(s), lane: 10, kind: "shell", timeout: 120, cmds: await rxUpCmds(rxDir(n), files) }, () => say(`Aguardando o servidor liberar para gravar em <code>${escH(rxDir(n))}</code>…`)); if (!r.ok) throw new Error(r.erro || "não iniciou");
     let j; for (;;) { await new Promise((ok) => setTimeout(ok, 800)); j = await call(`/job?id=${r.id}&since=0`); if (j.state !== "running" && j.state !== "ask") break; }
     const out = String(await call(`/job/out?id=${r.id}`) || ""), bad = rxUpCheck(out, files), pwd = (out.match(/^(\/\S*\/REUSO\/\S+)\s*$/m) || [])[1] || rxDir(n);
     if (j.state === "error" || bad.length) throw new Error(j.error || "não conferem no servidor: " + bad.map((x) => x.name).join(", "));
@@ -7403,7 +7407,7 @@ async function rxRun(n, sel, halt){
     let body;
     if (it.up) {   // grava cada .mos em ~/.enmhelper/reuso_<nó>/ por base64 em pedaços (shell da lane 9, sem mexer no AMOS)
       const cmds = await rxUpCmds(dir, it.up);
-      body = { server: keyOf(s), lane: 12, kind: "shell", timeout: 120, cmds };
+      body = { server: keyOf(s), lane: 10, kind: "shell", timeout: 120, cmds };
     } else {
       body = Object.assign({ node: n, cmds: [it.cmd] }, cr, nodeOpts(), { server: keyOf(s), lane: 6, keepOpen: true, confirmWrites: true, timeout: it.script ? 3600 : 600 });
       if (sv.ip) { body.openCmd = `amos ${sv.ip}`; body.switchCmd = `!amos ${sv.ip}`; }
