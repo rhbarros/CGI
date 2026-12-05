@@ -550,7 +550,7 @@ hget ^NRCellDU cellLocalId|nRPCI|nRTAC|nCI|secondaryCellOnly|cellState|ssbFreque
       #p-s5g.s5-dragging .s5-droptip{display:block}
       #p-s5g fieldset[data-s5drop].over{outline:2px solid var(--c1);background:rgba(0,212,255,.06)}
       .s5-dropbox{margin-top:8px;border:1.5px dashed var(--line,#3a4a5a);border-radius:8px;padding:10px;text-align:center;font-size:12px;color:var(--mut,#8aa);cursor:pointer}
-      .s5-dropbox:hover,fieldset.over .s5-dropbox{border-color:var(--c1);color:var(--c1);background:rgba(0,212,255,.05)}
+      .s5-dropbox:hover,fieldset.over .s5-dropbox,fieldset[data-g4drop].over .s5-dropbox{border-color:var(--c1);color:var(--c1);background:rgba(0,212,255,.05)}
       #p-s4g.g4-dragging fieldset[data-g4drop]{outline:1.5px dashed var(--border2);outline-offset:2px}
       #p-s4g fieldset[data-g4drop].over{outline:2px solid var(--c1);background:rgba(0,212,255,.06)}
       .kg-drop b{display:block;font-size:13px;color:var(--text);margin-bottom:4px}
@@ -1779,9 +1779,34 @@ hget ^NRCellDU cellLocalId|nRPCI|nRTAC|nCI|secondaryCellOnly|cellState|ssbFreque
   }
   function col(H, names, fb) { const h = H.map(norm); for (const n of names) { const i = h.indexOf(norm(n)); if (i >= 0) return i; } return fb; }
 
+  // eRPD de reuso (PADRAO_ENVIO_CELL): EnodeB Name / Cell Name / eNodebID(DEC) / PCI / Largura da Banda(RF) "10MHz" → layout da ePD_MACRO_4G (só linhas 4G-)
+  function erpdToEpd4g(aoa) {
+    const hr = headerIdx(aoa, ['ENODEBNAME', 'CELLNAME', 'PCI']); if (hr < 0) return null;
+    const H = aoa[hr], ix = (n) => col(H, n, -1), g = (row, i) => (i >= 0 ? row[i] : '');
+    const c = { reg: ix(['Regional']), uf: ix(['UF']), mun: ix(['Município', 'Municipio']), end: ix(['ENDERECO_ID', 'Endereco ID', 'END_ID']), enb: ix(['EnodeB Name']), cell: ix(['Cell Name']),
+      sector: ix(['Sector']), enbId: ix(['EnbID(DEC)', 'eNodebID(DEC)', 'GnbID(DEC)']), cid: ix(['CEllID(DEC)', 'CellID(DEC)']), plmn: ix(['PLMNID']), tac: ix(['TAC(DEC)']), pci: ix(['NRPCI', 'PCI']),
+      dl: ix(['earfcnDl']), ul: ix(['earfcnUl']), bwdl: ix(['Largura da Banda DL', 'Largura da Banda(RF)', 'Largura da Banda']), bwul: ix(['Largura da Banda UL']) };
+    if (c.enb < 0 || c.cell < 0 || c.pci < 0) return null;
+    const khz = (v) => { const t = str(v), n = parseFloat(t.replace(',', '.')); if (!t || isNaN(n)) return t; return String(/mhz/i.test(t) || n <= 100 ? Math.round(n * 1000) : Math.round(n)); };
+    const head = ['Regional', 'UF', 'Município', 'ANF', 'ENDERECO_ID', 'Tecnologia', 'Vendor', 'SHORTID', 'EnodeB Name', 'Cell Name', 'Sector', 'Operadora', 'BANDA', 'GnbID(DEC)', 'GnbID(HEX)',
+      'CEllID(DEC)', 'CellId(HEX)', 'ECI(HEX)', 'ECI(DEC)', 'PLMNID', 'NCGI(DEC)', 'ECGI(HEX)', 'TAC(DEC)', 'TAC(HEX)', 'NRPCI', 'earfcnDl', 'earfcnUl', 'Largura da Banda DL', 'Largura da Banda UL'];
+    const rows = [head]; let n5 = 0;
+    for (let r = hr + 1; r < aoa.length; r++) {
+      const row = aoa[r] || [], enb = str(g(row, c.enb)), cell = str(g(row, c.cell));
+      if (!/^4G-/i.test(cell)) { if (enb || cell) n5++; continue; }
+      const node = enb || cell.replace(/-\d{2}-[A-Z]{1,2}$/i, ''), o = new Array(head.length).fill(''), bw = khz(g(row, c.bwdl));
+      o[0] = g(row, c.reg); o[1] = g(row, c.uf); o[2] = g(row, c.mun); o[4] = g(row, c.end); o[5] = '4G'; o[7] = node.replace(/^4G-/i, ''); o[8] = node; o[9] = cell; o[10] = g(row, c.sector);
+      o[13] = g(row, c.enbId); o[15] = g(row, c.cid); o[19] = g(row, c.plmn); o[22] = g(row, c.tac); o[24] = g(row, c.pci); o[25] = g(row, c.dl); o[26] = g(row, c.ul); o[27] = bw; o[28] = c.bwul >= 0 ? khz(g(row, c.bwul)) : bw;
+      rows.push(o);
+    }
+    if (rows.length < 2) return null;
+    rows.notes = [`Arquivo lido como eRPD de reuso (EnodeB Name/PCI/eNodebID): ${rows.length - 1} célula(s) 4G${n5 ? `, ${n5} linha(s) de outra tecnologia ignoradas` : ''}.`];
+    return rows;
+  }
   function parseEpd4g(aoa) {
     const out = { sites: [], warnings: [] };
     const hr = headerIdx(aoa, ['SHORTID', 'NRPCI']);
+    if (hr < 0) { const cv = erpdToEpd4g(aoa); if (cv) { const p = parseEpd4g(cv); p.warnings.unshift(...cv.notes); return p; } }
     if (hr < 0) return out;
     const H = aoa[hr];
     const c = {
@@ -4451,7 +4476,7 @@ function g4Feed(inp, files){
   inp.files = dt.files; inp.dispatchEvent(new Event("change"));
 }
 async function g4IsEpd(f){
-  if (/e-?pd/i.test(f.name)) return true;
+  if (/e-?r?pd/i.test(f.name)) return true;
   if (/eng|\bsi\b|_si_|-si-/i.test(f.name)) return false;
   try {
     const wb = XLSX.read(await f.arrayBuffer(), { type: "array" });
@@ -4481,6 +4506,7 @@ async function g4Drop(files, force){
   tip.textContent = "Solte aqui: ePD, ENG-SI (.xlsx) e kit (.zip/.mos). Em cima de um quadro, vai direto para ele.";
   pane.prepend(tip);
   const zones = [["g4Epd", "epd"], ["g4Eng", "eng"], ["g4Kit", "kit"]].map(([id, k]) => { const fs = $(id).closest("fieldset"); fs.dataset.g4drop = k; return fs; });
+  const hint = document.createElement("div"); hint.className = "s5-dropbox"; hint.textContent = "ou arraste e solte a ePD / eRPD aqui"; hint.onclick = () => $("f4Epd").click(); $("g4EpdSt").before(hint);
   pane.addEventListener("dragenter", (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth++; pane.classList.add("g4-dragging"); });
   pane.addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; pane.classList.remove("g4-dragging"); zones.forEach((z) => z.classList.remove("over")); } });
   pane.addEventListener("dragover", (e) => {
