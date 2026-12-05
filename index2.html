@@ -7335,10 +7335,17 @@ function rxRowPct(x){ const el = document.querySelector(`[data-rxpct="${CSS.esca
 function rxBar(){ const p = rxPct(), b = $("rxBar"); if (b) { b.querySelector("i").style.width = p + "%"; b.querySelector("span").textContent = p + "%"; } return p; }
 // inicia um job no helper; se a sessão (lane) estiver ocupada, espera liberar em vez de falhar
 async function rxStart(body, onWait){
+  // terminais de arquivo (shell): se o terminal estiver preso em outra tarefa, depois de ~5 s abre o próximo terminal extra em vez de ficar esperando
+  const base = body.lane, shell = body.kind === "shell", FL = rxStart.lane || (rxStart.lane = {});
+  if (shell && FL[body.server]) body.lane = FL[body.server];      // continua no último terminal que estava livre
   for (let k = 0; ; k++) { const r = await call("/job", body);
+    if (r.ok && shell) FL[body.server] = body.lane;
     if (r.ok || !/em andamento/i.test(r.erro || "") || k >= 120) return r;
+    if (shell && k % 3 === 2) body.lane = body.lane < base + 4 ? body.lane + 1 : base;
     if (onWait) onWait(k); await new Promise((ok) => setTimeout(ok, 1500)); }
 }
+// assinatura dos arquivos (nome + tamanho + soma simples) para saber se já estão gravados no servidor
+function rxSig(files){ return files.map((x) => { const t = x.text.replace(/\r\n?/g, "\n"); let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return rxFn(x.name) + ":" + t.length + ":" + h; }).join("|"); }
 // pasta dos scripts no servidor: ~/REUSO/<nó> (no CVOA = /home/shared/<usuário>/REUSO/<nó>)
 const rxDir = (n) => "~/REUSO/" + String(n).replace(/[^\w\-]/g, "_");
 const rxFn = (x) => x.replace(/[^\w.\-]/g, "_");
@@ -7377,6 +7384,7 @@ async function rxSaveGen1(){
     let j; for (;;) { await new Promise((ok) => setTimeout(ok, 800)); j = await call(`/job?id=${r.id}&since=0`); if (j.state !== "running" && j.state !== "ask") break; }
     const out = String(await call(`/job/out?id=${r.id}`) || ""), bad = rxUpCheck(out, files), pwd = (out.match(/^(\/\S*\/REUSO\/\S+)\s*$/m) || [])[1] || rxDir(n);
     if (j.state === "error" || bad.length) throw new Error(j.error || "não conferem no servidor: " + bad.map((x) => x.name).join(", "));
+    RX.saved = { key: keyOf(s), dir: rxDir(n), sigs: Object.fromEntries(files.map((x) => [rxFn(x.name), rxSig([x])])) };
     say(`✔ ${files.length} script(s) guardados em <code>${escH(pwd)}</code> (${escH(s.name)}). Para rodar à mão no AMOS: <code>run ${escH(pwd)}/&lt;arquivo&gt;.mos</code>`);
     log(`[Reuso 4G] scripts guardados em ${pwd} (${s.name})`);
   } catch (e) { say(`<span style="color:var(--warn,#c80)">Não consegui guardar os scripts no servidor: ${escH(e.message || e)}</span>`); }
@@ -7403,6 +7411,11 @@ async function rxRun(n, sel, halt){
     // o CV DEPOIS roda sempre que algum script rodou (mesmo com a fila parada); o ANTES com erro para tudo
     if (it.last) { if (!RX.items.some((x) => x.script && (x.st === "ok" || x.st === "err"))) { it.st = "skip"; continue; } }
     else if (RX.stop) { it.st = "skip"; continue; }
+    if (it.up && RX.saved && RX.saved.key === keyOf(s) && RX.saved.dir === dir) it.up = it.up.filter((x) => RX.saved.sigs[rxFn(x.name)] !== rxSig([x]));   // só os que ainda não estão lá
+    if (it.up && !it.up.length) {
+      it.st = "ok"; it.part = 1; it.msg = `já gravados em ${dir} ao gerar`; it.out = ""; RX.logTxt += `\n===== ${it.name} · ok (já gravados em ${dir} ao gerar) =====\n`;
+      log(`[Reuso 4G] scripts já estavam em ${dir}: não precisou reenviar.`); rxDraw(); continue;
+    }
     it.st = "run"; RX.live = `${it.name}: executando…`; rxDraw();
     let body;
     if (it.up) {   // grava cada .mos em ~/.enmhelper/reuso_<nó>/ por base64 em pedaços (shell da lane 9, sem mexer no AMOS)
