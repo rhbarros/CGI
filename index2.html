@@ -2268,7 +2268,7 @@ hget ^NRCellDU cellLocalId|nRPCI|nRTAC|nCI|secondaryCellOnly|cellState|ssbFreque
     const lte = Object.keys(ex.efreq).some((k) => /^LTE_/i.test(k)) || ex.rels.some((x) => x.type === 'EUtranFreqRelation' && /^LTE_/i.test(x.id));
     const ownF = fid || (lte ? 'LTE_' + dl : dl), newFreq = !fid;
     // relações: as da célula de referência do site (mesmo setor), com os parâmetros dela
-    const sec = sfx.slice(-1), ref = ex.cells.find((c) => c.suffix && c.suffix.slice(-1) === sec) || ex.cells[0];
+    const sec = secLetter(sfx), ref = ex.cells.find((c) => c.suffix && secLetter(c.suffix) === sec) || ex.cells[0];
     const mine = ex.rels.filter((x) => ref && x.cell === ref.name);
     const want = mine.filter((x) => x.type !== 'GUtranFreqRelation' || ex.has5g);
     // a relação com a própria frequência: usa a de outra célula do site nessa frequência; senão, cria
@@ -6868,7 +6868,9 @@ stDraw();
 const RU = { end: "", nodes: [], node: "", ex: null, txt: "", rows: [], busy: false, err: "", prog: "", out: null };
 const ruGS = (p) => { const n = Number(p); return p === "" || p == null || !Number.isInteger(n) ? "—" : Math.floor(n / 3) + " / " + (n % 3); };
 const ruSuffixes = () => Object.keys(CoreReuso.CELLID).filter((s) => !/-I[ABC]$/.test(s));
-function ruRef(sfx){ const ex = RU.ex; if (!ex || !ex.cells.length) return null; const sec = String(sfx || "").slice(-1); return ex.cells.find((c) => c.suffix && c.suffix.slice(-1) === sec) || ex.cells[0]; }
+// célula existente do mesmo setor (I/J/K = A/B/C): de onde vêm PCI (Group/Sub), RACH, TAC e SEF
+function ruRef(sfx){ const ex = RU.ex; if (!ex || !ex.cells.length) return null; const sec = CoreReuso.secLetter(sfx);
+  return ex.cells.find((c) => c.suffix && CoreReuso.secLetter(c.suffix) === sec && c.pci !== "") || ex.cells.find((c) => c.suffix && CoreReuso.secLetter(c.suffix) === sec) || ex.cells[0]; }
 function ruDefaults(r){
   const ref = ruRef(r.suffix), ex = RU.ex || {};
   if (r.suffix && CoreReuso.CELLID[r.suffix] != null && !r._cid) r.cellId = String(CoreReuso.CELLID[r.suffix]);
@@ -6933,6 +6935,10 @@ function ruGen(){
     if (b.text) files.push({ name: `${ex.node}_REUSO/2-Celula_${r.suffix}.mos`, data: b.text });
     if (b.freqText && !freqs[r.dl]) { freqs[r.dl] = 1; files.unshift({ name: `${ex.node}_REUSO/0-EUtranFrequency_${r.dl}.mos`, data: b.freqText }); } });
   if (!res.length) E.push("Informe pelo menos uma nova célula (sufixo e EARFCN DL).");
+  // PCI repetido na mesma frequência (novas entre si e com as existentes)
+  const onF = {}; ex.cells.forEach((c) => { if (c.pci !== "") (onF[c.dl + "|" + c.pci] = onF[c.dl + "|" + c.pci] || []).push(c.name); });
+  rows.forEach((r) => { if (r.pci === "" || !r.dl) return; const k = r.dl + "|" + r.pci; (onF[k] = onF[k] || []).push(ex.node + "-" + r.suffix); });
+  Object.keys(onF).forEach((k) => { if (onF[k].length > 1) E.push(`PCI ${k.split("|")[1]} repetido no EARFCN ${k.split("|")[0]}: ${onF[k].join(", ")}. Ajuste o PCI de uma delas.`); });
   if (!E.length) { const rx = CoreReuso.relExisting(ex, res, kit); N.push(...rx.notes); if (rx.text) files.push({ name: `${ex.node}_REUSO/Z-EUtranFreqRelation_celulas_existentes.mos`, data: rx.text });
     const extra = {}; res.forEach((b) => { if (b.dl && b.ownRel) extra[b.dl] = b.ownRel; });
     const nb = CoreReuso.neighbors(ex, res, extra); N.push(...nb.notes); if (nb.text) files.push({ name: `${ex.node}_REUSO/Z1-EUtranCellRelation_vizinhanca.mos`, data: nb.text });
@@ -6970,7 +6976,7 @@ function ruDraw(){
       <div style="overflow:auto"><table class="sttbl"><thead><tr><th>Célula</th><th>cellId</th><th>PCI</th><th title="physicalLayerCellIdGroup / physicalLayerSubCellId">Group / Sub</th><th>RACH</th><th>TAC</th><th>EARFCN DL</th><th>BW</th><th>SEF</th><th>EUtran/Utran/GUtran FreqRelation</th></tr></thead><tbody>${ex.cells.map((c) => `<tr><td class="mono"><b>${escH(c.name)}</b></td><td>${escH(c.cellId)}</td><td>${escH(c.pci)}</td><td class="mono">${ruGS(c.pci)}</td><td>${escH(c.rach)}</td><td>${escH(c.tac)}</td><td>${escH(c.dl)}</td><td>${escH(c.bw)}</td><td>${escH((ex.sef || {})[c.suffix] || "—")}</td><td>${["EUtranFreqRelation", "UtranFreqRelation", "GUtranFreqRelation"].map((t) => ex.rels.filter((x) => x.type === t && x.cell === c.name).length).join(" / ")}</td></tr>`).join("")}</tbody></table></div>
       <h3 class="sth">Novas portadoras</h3><div class="note" style="margin:-2px 0 6px">"Equipamento novo" vem marcado quando o site não tem célula da mesma banda no mesmo setor: o pacote cria RRU, AntennaUnitGroup, SectorEquipmentFunction, RiPort e RiLink (números livres no site). Nome = nó existente + sufixo (ex.: ${escH(ex.node)}-21-A). cellId pelo padrão TIM; PCI, RACH, TAC e SectorEquipmentFunction vêm da célula existente do mesmo setor (pode alterar). PCI = physicalLayerCellIdGroup × 3 + physicalLayerSubCellId; o script grava os dois. EARFCN UL = DL + 18000.</div>
       <div style="overflow:auto"><table class="sttbl"><thead><tr><th>Célula</th><th>EARFCN DL</th><th>BW</th><th>cellId</th><th>PCI</th><th title="physicalLayerCellIdGroup / physicalLayerSubCellId que vão no script">Group / Sub</th><th>RACH</th><th>TAC</th><th title="Cria RRU/AntennaUnitGroup/SEF/RiLink para a nova portadora">Equipamento novo</th><th>SEF</th><th></th></tr></thead><tbody>${RU.rows.map((r, i) => `<tr>
-        <td><select data-ru="${i}" data-k="suffix"><option value="">—</option>${ruSuffixes().map((s) => opt(s, r.suffix)).join("")}</select> <span class="note mono">${r.suffix ? escH(ex.node + "-" + r.suffix) : ""}</span></td>
+        <td><select data-ru="${i}" data-k="suffix"><option value="">—</option>${ruSuffixes().map((s) => opt(s, r.suffix)).join("")}</select> <span class="note mono">${r.suffix ? escH(ex.node + "-" + r.suffix) : ""}</span>${r.suffix && ruRef(r.suffix) ? `<div class="note" style="font-size:10px">lógico de ${escH(ruRef(r.suffix).name)}</div>` : ""}</td>
         <td><input data-ru="${i}" data-k="dl" value="${escH(r.dl || "")}" size="6" placeholder="100"></td>
         <td><select data-ru="${i}" data-k="bw">${["5000", "10000", "15000", "20000"].map((b) => opt(b, r.bw || "20000", b / 1000 + " MHz")).join("")}</select></td>
         ${["cellId", "pci"].map((k) => `<td><input data-ru="${i}" data-k="${k}" value="${escH(r[k] || "")}" size="4"></td>`).join("")}<td class="mono">${ruGS(r.pci)}</td>
@@ -6978,7 +6984,7 @@ function ruDraw(){
         <td style="text-align:center"><input type="checkbox" data-ru="${i}" data-k="equip"${r.equip ? " checked" : ""}></td>
         <td>${r.equip ? `<span class="note">novo</span>` : `<input data-ru="${i}" data-k="sef" value="${escH(r.sef || "")}" size="4">`}</td>
         <td><button class="btn" data-rudel="${i}" title="Remover">✕</button></td></tr>`).join("")}</tbody></table></div>
-      <div class="row" style="margin-top:8px"><button class="btn" id="ruAdd">+ Nova célula</button><button class="btn primary" id="ruGen">Gerar scripts</button></div>`;
+      <div class="row" style="margin-top:8px"><button class="btn" id="ruAdd">+ Nova célula</button><button class="btn" id="ruRep" title="Volta PCI (Group/Sub), RACH e TAC de todas as novas portadoras para os da célula existente do mesmo setor">↺ Repetir lógico do site em todas</button><button class="btn primary" id="ruGen">Gerar scripts</button></div>`;
   }
   if (RU.out) {
     const o = RU.out;
@@ -6994,6 +7000,7 @@ function ruDraw(){
   $("ruPasteGo").onclick = () => { const t = $("ruPaste").value; if (t.trim()) { ruLoad(t); ruDraw(); } };
   if ($("ruAdd")) $("ruAdd").onclick = () => { RU.rows.push({ suffix: "", dl: "", bw: "" }); ruDraw(); };
   if ($("ruGen")) $("ruGen").onclick = () => ruGen();
+  if ($("ruRep")) $("ruRep").onclick = () => { RU.rows.forEach((r) => { ["_pci", "_rach", "_tac"].forEach((x) => delete r[x]); ruDefaults(r); }); RU.out = null; ruDraw(); };
   if ($("ruZip")) $("ruZip").onclick = () => ruZip();
   P.querySelectorAll("[data-ru]").forEach((el) => el.onchange = () => { const r = RU.rows[+el.dataset.ru], k = el.dataset.k;
     if (k === "equip") { r.equip = el.checked; r._equip = true; RU.out = null; ruDraw(); return; }
