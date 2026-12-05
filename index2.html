@@ -7152,7 +7152,7 @@ async function ruRead(){
   RU.busy = true; RU.err = ""; RU.prog = `Lendo ${RU.node} no ${s.name}${sv.ip ? " pelo IP " + sv.ip : ""}…`; ruDraw();
   log(`[Reuso 4G] ${RU.node} (${s.name}): ${CoreReuso.CMDS.join(" ; ")}`, "cmd");
   try {
-    const r = await call("/job", body); if (!r.ok) throw new Error(r.erro || "não iniciou");
+    const r = await rxStart(body); if (!r.ok) throw new Error(r.erro || "não iniciou");
     let j, since = 0; for (;;) { await new Promise((ok) => setTimeout(ok, 900)); j = await call(`/job?id=${r.id}&since=${since}`);
       if (j.log && j.log.length) { since += j.log.length; RU.prog = `${RU.node}: ${String(j.log[j.log.length - 1]).slice(0, 140)}`; const p = $("ruProg"); if (p) p.innerHTML = `<div class="msg">${escH(RU.prog)}</div>`; }
       if (j.state === "ask") { await call("/job/answer", { id: r.id, answer: "y" }); continue; } if (j.state !== "running") break; }
@@ -7333,6 +7333,12 @@ function rxPct(){ const W = (x) => x.w || 1, tot = RX.items.reduce((a, x) => a +
 function rxItPct(x){ return x.st === "ok" || x.st === "err" ? 100 : x.st === "run" ? Math.round(100 * Math.min(0.99, x.part || 0)) : 0; }
 function rxRowPct(x){ const el = document.querySelector(`[data-rxpct="${CSS.escape(x.key)}"]`); if (el) el.textContent = `⏳ ${rxItPct(x)}%`; }
 function rxBar(){ const p = rxPct(), b = $("rxBar"); if (b) { b.querySelector("i").style.width = p + "%"; b.querySelector("span").textContent = p + "%"; } return p; }
+// inicia um job no helper; se a sessão (lane) estiver ocupada, espera liberar em vez de falhar
+async function rxStart(body, onWait){
+  for (let k = 0; ; k++) { const r = await call("/job", body);
+    if (r.ok || !/em andamento/i.test(r.erro || "") || k >= 120) return r;
+    if (onWait) onWait(k); await new Promise((ok) => setTimeout(ok, 1500)); }
+}
 // pasta dos scripts no servidor: ~/REUSO/<nó> (no CVOA = /home/shared/<usuário>/REUSO/<nó>)
 const rxDir = (n) => "~/REUSO/" + String(n).replace(/[^\w\-]/g, "_");
 const rxFn = (x) => x.replace(/[^\w.\-]/g, "_");
@@ -7352,6 +7358,10 @@ function rxUpCheck(out, files){ return files.filter((x) => { const m = out.match
   return !m || +m[1] !== (x.text.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n").length); }); }
 // ao gerar: grava os .mos na pasta REUSO do servidor (se o helper estiver logado)
 async function rxSaveGen(){
+  if (RX.saving) { RX.saveAgain = true; return; } RX.saving = true;
+  try { await rxSaveGen1(); } finally { RX.saving = false; if (RX.saveAgain) { RX.saveAgain = false; rxSaveGen(); } }
+}
+async function rxSaveGen1(){
   const st = () => $("ruSaveSt"); const say = (h) => { RU.saveSt = h; const e = st(); if (e) e.innerHTML = h; };
   if (!RU.out || RU.out.errors.length) return; const n = rxNode(); if (!n) return;
   const files = RU.out.files.filter((f) => /\.mos$/i.test(f.name)).map((f) => ({ name: f.name.split("/").pop(), text: f.data }));
@@ -7359,7 +7369,7 @@ async function rxSaveGen(){
   if (!s || !s.host || !SS.some((x) => x.key === keyOf(s) && x.logged)) { say(`Para guardar os scripts em <code>${escH(rxDir(n))}</code> no servidor, faça o login na aba 07 e gere de novo (ou use o botão Executar, que também grava).`); return; }
   say(`Gravando ${files.length} script(s) em <code>${escH(rxDir(n))}</code> no ${escH(s.name)}…`);
   try {
-    const r = await call("/job", { server: keyOf(s), lane: 9, kind: "shell", timeout: 120, cmds: await rxUpCmds(rxDir(n), files) }); if (!r.ok) throw new Error(r.erro || "não iniciou");
+    const r = await rxStart({ server: keyOf(s), lane: 11, kind: "shell", timeout: 120, cmds: await rxUpCmds(rxDir(n), files) }, () => say(`Aguardando o servidor liberar para gravar em <code>${escH(rxDir(n))}</code>…`)); if (!r.ok) throw new Error(r.erro || "não iniciou");
     let j; for (;;) { await new Promise((ok) => setTimeout(ok, 800)); j = await call(`/job?id=${r.id}&since=0`); if (j.state !== "running" && j.state !== "ask") break; }
     const out = String(await call(`/job/out?id=${r.id}`) || ""), bad = rxUpCheck(out, files), pwd = (out.match(/^(\/\S*\/REUSO\/\S+)\s*$/m) || [])[1] || rxDir(n);
     if (j.state === "error" || bad.length) throw new Error(j.error || "não conferem no servidor: " + bad.map((x) => x.name).join(", "));
@@ -7393,13 +7403,13 @@ async function rxRun(n, sel, halt){
     let body;
     if (it.up) {   // grava cada .mos em ~/.enmhelper/reuso_<nó>/ por base64 em pedaços (shell da lane 9, sem mexer no AMOS)
       const cmds = await rxUpCmds(dir, it.up);
-      body = { server: keyOf(s), lane: 9, kind: "shell", timeout: 120, cmds };
+      body = { server: keyOf(s), lane: 12, kind: "shell", timeout: 120, cmds };
     } else {
       body = Object.assign({ node: n, cmds: [it.cmd] }, cr, nodeOpts(), { server: keyOf(s), lane: 6, keepOpen: true, confirmWrites: true, timeout: it.script ? 3600 : 600 });
       if (sv.ip) { body.openCmd = `amos ${sv.ip}`; body.switchCmd = `!amos ${sv.ip}`; }
     }
     try {
-      const r = await call("/job", body); if (!r.ok) throw new Error(r.erro || "não iniciou");
+      const r = await rxStart(body, () => { RX.live = `${it.name}: aguardando o servidor liberar (outra execução em andamento nessa sessão)…`; const lv = $("rxLive"); if (lv) lv.textContent = RX.live; }); if (!r.ok) throw new Error(r.erro || "não iniciou");
       RX.job = r.id; let j, since = 0;
       for (;;) { await new Promise((ok) => setTimeout(ok, 1000)); j = await call(`/job?id=${r.id}&since=${since}`);
         if (j.log && j.log.length) { since += j.log.length; RX.live = `${it.name}: ${String(j.log[j.log.length - 1]).slice(0, 160)}`; const lv = $("rxLive"); if (lv) lv.textContent = RX.live; }
@@ -7457,7 +7467,7 @@ async function sfLogin(){
 }
 async function sfShell(cmd, timeout){
   const x = sfCur();
-  const r = await call("/job", { server: sfKey(x), lane: 9, kind: "shell", timeout: timeout || 120, cmds: [cmd] }); if (!r.ok) throw new Error(r.erro || "não iniciou");
+  const r = await rxStart({ server: sfKey(x), lane: 10, kind: "shell", timeout: timeout || 120, cmds: [cmd] }); if (!r.ok) throw new Error(r.erro || "não iniciou");
   let j; for (;;) { await new Promise((ok) => setTimeout(ok, 500)); j = await call(`/job?id=${r.id}&since=0`); if (j.state !== "running" && j.state !== "ask") break; }
   const out = String(await call(`/job/out?id=${r.id}`) || ""); if (j.state === "error") throw new Error(j.error || "erro no helper"); return out;
 }
@@ -7503,7 +7513,7 @@ async function sfPut(files){
   const x = sfCur(); if (!SF.path) return; const st = $("sfSt"); const txt = [];
   for (const f of files) { if (f.size > 5e6) { st.textContent = `${f.name}: grande demais (máx. 5 MB).`; continue; } txt.push({ name: f.name, text: await f.text() }); }
   if (!txt.length) return; st.textContent = `enviando ${txt.length} arquivo(s) para ${SF.path}…`;
-  try { const r = await call("/job", { server: sfKey(x), lane: 9, kind: "shell", timeout: 120, cmds: await rxUpCmds(sfQ(SF.path), txt) }); if (!r.ok) throw new Error(r.erro || "não iniciou");
+  try { const r = await rxStart({ server: sfKey(x), lane: 10, kind: "shell", timeout: 120, cmds: await rxUpCmds(sfQ(SF.path), txt) }); if (!r.ok) throw new Error(r.erro || "não iniciou");
     let j; for (;;) { await new Promise((ok) => setTimeout(ok, 600)); j = await call(`/job?id=${r.id}&since=0`); if (j.state !== "running" && j.state !== "ask") break; }
     const out = String(await call(`/job/out?id=${r.id}`) || ""), bad = rxUpCheck(out, txt);
     st.innerHTML = bad.length ? `<span style="color:var(--warn,#c80)">não conferem: ${escH(bad.map((y) => y.name).join(", "))}</span>` : `✔ ${txt.length} arquivo(s) enviados para ${escH(SF.path)}`;
