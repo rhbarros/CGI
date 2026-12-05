@@ -187,6 +187,23 @@ html[data-theme="light"] .hl:hover{box-shadow:0 3px 12px rgba(8,145,178,.25)}
 .sttbl .mono,#stPanel .mono{font-family:var(--f-mono)}
 h3.sth{font-size:14px;margin:18px 0 6px;font-family:var(--f-ui)}
 pre.stpre{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px;overflow:auto;max-height:340px;font:11.5px var(--f-mono);white-space:pre}
+
+/* ---------- menu lateral (telas largas): as abas ficam à esquerda; em tela estreita continuam em cima ---------- */
+@media (min-width:900px){
+  body.sidenav .nav{position:fixed;left:0;top:var(--hdr-h,64px);bottom:0;width:var(--side-w,214px);flex-direction:column;gap:2px;overflow-y:auto;overflow-x:hidden;border-bottom:0;border-right:1px solid var(--border);padding:10px 8px 56px;z-index:150}
+  body.sidenav .nav button{text-align:left;border-bottom:0;border-left:3px solid transparent;border-radius:0 8px 8px 0;padding:10px 12px;white-space:normal;line-height:1.25;flex-shrink:0}
+  body.sidenav .nav button:hover{background:rgba(255,255,255,.04)}
+  body.sidenav .nav button[aria-selected="true"]{border-left-color:var(--c1);background:rgba(0,212,255,.08)}
+  body.sidenav .wrap,body.sidenav .app-footer{margin-left:var(--side-w,214px)}
+  body.sidenav .wrap{max-width:calc(1400px + var(--side-w,214px));margin-right:auto}
+  body.sidenav.sidemin{--side-w:58px}
+  body.sidenav.sidemin .nav button{font-size:0;padding:10px 0;text-align:center;border-radius:8px}
+  body.sidenav.sidemin .nav button .n{font-size:12px;margin:0;opacity:1}
+  body.sidenav #navMin{display:block}
+  body.sidenav.sidemin #navMin{font-size:12px;padding:6px 0;border-left:1px solid var(--border2);border-radius:8px}
+}
+#navMin{display:none;font:600 10px var(--f-ui);background:none;border:1px solid var(--border2);color:var(--text3);border-radius:8px;padding:6px 8px;margin:0 0 6px;cursor:pointer;text-align:center}
+#navMin:hover{color:var(--text)}
 </style>
 
 <button id="theme-btn" type="button" title="Alternar tema claro / escuro"><span id="theme-ico">☀️</span><span id="theme-lbl">Tema claro</span></button>
@@ -215,6 +232,7 @@ pre.stpre{background:var(--bg);border:1px solid var(--border);border-radius:8px;
   </div>
 </header>
 <nav class="nav" role="tablist">
+  <button id="navMin" type="button" role="presentation" title="Recolher / expandir o menu">« recolher</button>
   <button role="tab" id="t-in" aria-selected="true" data-tab="in"><span class="n">01</span>Entrada &amp; histórico</button>
   <button role="tab" id="t-doc" aria-selected="false" data-tab="doc"><span class="n">02</span>Documentação lógica</button>
   <button role="tab" id="t-s5g" aria-selected="false" data-tab="s5g"><span class="n">03</span>Scripts 5G</button>
@@ -3231,9 +3249,19 @@ function loadHist(){ try { const v = JSON.parse(localStorage.getItem(LSK) || "[]
 function saveHist(){ try { localStorage.setItem(LSK, JSON.stringify(hist)); } catch(e){} }
 
 // ---------- abas ----------
-document.querySelectorAll("nav.nav button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+document.querySelectorAll("nav.nav button[data-tab]").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+// menu lateral: altura do cabeçalho (o menu começa logo abaixo dele) e recolher/expandir lembrado no navegador
+(function(){
+  document.body.classList.add("sidenav");
+  document.querySelectorAll("nav.nav button[data-tab]").forEach((b) => { if (!b.title) b.title = b.textContent.replace(/\s+/g, " ").trim(); });
+  const H = () => { const hd = document.querySelector("header.header"); if (hd) document.documentElement.style.setProperty("--hdr-h", hd.offsetHeight + "px"); };
+  H(); window.addEventListener("resize", H); setTimeout(H, 300);
+  const K = "eriSideMin", set = (m) => { document.body.classList.toggle("sidemin", m); const b = document.getElementById("navMin"); if (b) b.textContent = m ? "»" : "« recolher"; try { localStorage.setItem(K, m ? "1" : "0"); } catch(e){} };
+  let m0 = false; try { m0 = localStorage.getItem(K) === "1"; } catch(e){} set(m0);
+  document.getElementById("navMin").addEventListener("click", () => set(!document.body.classList.contains("sidemin")));
+})();
 function showTab(t){
-  document.querySelectorAll("nav.nav button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === t)));
+  document.querySelectorAll("nav.nav button[data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === t)));
   $("p-in").style.display = t === "in" ? "flex" : "none";
   $("p-doc").style.display = t === "doc" ? "flex" : "none";
   $("p-s5g").style.display = t === "s5g" ? "flex" : "none";
