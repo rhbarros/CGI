@@ -7618,6 +7618,8 @@ var ENGSI_CORE = (function () {
       return Promise.all([meta, page("")]).then(function (res) {
         var files = res[1].filter(function (f) { return /\.(xlsx|xlsm)$/i.test(f.name) || f.mimeType === "application/vnd.google-apps.spreadsheet"; })
           .map(function (f) { return { id: f.id, name: f.name, size: +f.size || 0, mod: Date.parse(f.modifiedTime) || 0, mime: f.mimeType }; });
+        // Ferramenta Ericsson RAN: .zip na pasta (ex.: download em lote do Drive) é aberto e as planilhas de dentro são lidas
+        S.zips = res[1].filter(function (f) { return /\.zip$/i.test(f.name); }).map(function (f) { return { id: f.id, name: f.name, size: +f.size || 0, mod: Date.parse(f.modifiedTime) || 0 }; });
         S.folder = { id: id, name: res[0].name || "ENG_SI", url: "https://drive.google.com/drive/folders/" + id };
         S.list = files; S.listAt = Date.now(); S.listErr = ""; return files;
       });
@@ -7640,10 +7642,34 @@ var ENGSI_CORE = (function () {
     listDrive().then(function (files) {
       // nome "limpo" primeiro: a cópia (data no início, "(1)"…) é que vira duplicado
       var todo = files.filter(needs).sort(function (a, b) { return (C.fileMeta(a.name).copy ? 1 : 0) - (C.fileMeta(b.name).copy ? 1 : 0) || a.mod - b.mod; });
-      if (!todo.length) { say("Nada novo na pasta ENG_SI (" + files.length + " arquivo(s)).", "ok"); render(); return; }
-      return runQueue(todo, readDrive, "Lendo");
+      return zipItems().then(function (zi) {
+        var zt = zi.filter(needs);
+        if (!todo.length && !zt.length) { say("Nada novo na pasta ENG_SI (" + files.length + " arquivo(s)" + (zi.length ? " + " + zi.length + " dentro de .zip" : "") + ").", "ok"); render(); return; }
+        return runQueue(todo, readDrive, "Lendo").then(function () { S.lastErr = ""; return zt.length ? runQueue(zt, function (it) { return processBytes({ fid: it.id, name: it.name, size: it.size, mod: it.mod, src: "drive" }, it._bytes); }, "Lendo (.zip)") : null; })
+          .then(function () { if (!S.lastErr) zipDone(); else S._zipPending = []; });
+      });
     }).catch(function (e) { say("Não deu para ler a pasta: " + e.message, "er"); render(); });
   }
+  // .zip da pasta: baixa (só quando é novo ou mudou) e devolve as planilhas de dentro como itens a ler
+  var ZK = "engsiZipDone";
+  function zipSeen() { try { return JSON.parse(localStorage.getItem(ZK) || "{}"); } catch (e) { return {}; } }
+  function zipItems() {
+    var zs = (S.zips || []).filter(function (z) { return zipSeen()[z.id] !== String(z.mod); });
+    if (!zs.length || typeof JSZip === "undefined") return Promise.resolve([]);
+    var out = [];
+    return zs.reduce(function (p, z) {
+      return p.then(function () {
+        say("Abrindo " + z.name + "…", "ok"); render();
+        return gdFetch(GD + "/" + encodeURIComponent(z.id) + "?alt=media&supportsAllDrives=true&key=" + encodeURIComponent(S.cfg.key)).then(function (r) { return r.arrayBuffer(); })
+          .then(function (ab) { return JSZip.loadAsync(ab); }).then(function (zip) {
+            var names = Object.keys(zip.files).filter(function (n) { return !zip.files[n].dir && /\.(xlsx|xlsm)$/i.test(n) && !/(^|\/)~\$/.test(n); });
+            return names.reduce(function (q, n) { return q.then(function () { return zip.files[n].async("uint8array").then(function (u8) {
+              out.push({ id: z.id + ":" + n, name: n.split("/").pop(), size: u8.length, mod: z.mod, _bytes: u8, _zip: z }); }); }); }, Promise.resolve());
+          });
+      });
+    }, Promise.resolve()).then(function () { S._zipPending = zs; return out; });
+  }
+  function zipDone() { var m = zipSeen(); (S._zipPending || []).forEach(function (z) { m[z.id] = String(z.mod); }); try { localStorage.setItem(ZK, JSON.stringify(m)); } catch (e) {} S._zipPending = []; }
   function relerLeitorNovo() {
     var ids = S.db.files.filter(function (e) { return stale(e) && e.src !== "pc"; }).map(function (e) { return e.fid; });
     var files = (S.list || []).filter(function (f) { return ids.indexOf(f.id) >= 0; });
