@@ -547,6 +547,10 @@ hget ^NRCellDU cellLocalId|nRPCI|nRTAC|nCI|secondaryCellOnly|cellState|ssbFreque
       .kg-drop:hover,.kg-drop.over{border-color:var(--c1);background:rgba(0,212,255,.05)}
       .g4-droptip{display:none;border:1.5px dashed var(--c1);border-radius:10px;padding:12px;text-align:center;color:var(--c1);background:rgba(0,212,255,.06);font-size:13px}
       #p-s4g.g4-dragging .g4-droptip{display:block}
+      #p-s5g.s5-dragging .s5-droptip{display:block}
+      #p-s5g fieldset[data-s5drop].over{outline:2px solid var(--c1);background:rgba(0,212,255,.06)}
+      .s5-dropbox{margin-top:8px;border:1.5px dashed var(--line,#3a4a5a);border-radius:8px;padding:10px;text-align:center;font-size:12px;color:var(--mut,#8aa);cursor:pointer}
+      .s5-dropbox:hover,fieldset.over .s5-dropbox{border-color:var(--c1);color:var(--c1);background:rgba(0,212,255,.05)}
       #p-s4g.g4-dragging fieldset[data-g4drop]{outline:1.5px dashed var(--border2);outline-offset:2px}
       #p-s4g fieldset[data-g4drop].over{outline:2px solid var(--c1);background:rgba(0,212,255,.06)}
       .kg-drop b{display:block;font-size:13px;color:var(--text);margin-bottom:4px}
@@ -3965,6 +3969,35 @@ async function loadRepoKit5(){
 window.S5render = render;
 window.S5get = () => S5;
 kitStatus(); render(); loadRepoKit5();
+
+// arrastar e soltar na aba 03: em cima de um quadro vai direto para ele; solto na aba, ENG-SI pelo nome do arquivo e o resto como ePD
+(function(){
+  const pane = $("p-s5g"); if (!pane) return; let depth = 0;
+  const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+  const feed = (inp, files) => { if (!files.length) return; const dt = new DataTransfer(); files.forEach((f) => dt.items.add(f)); inp.files = dt.files; inp.dispatchEvent(new Event("change")); };
+  const tip = document.createElement("div"); tip.className = "g4-droptip s5-droptip";
+  tip.textContent = "Solte aqui: ePD / eRPD, ENG-SI (.xlsx) e kit (.zip/.mos). Em cima de um quadro, vai direto para ele.";
+  pane.prepend(tip);
+  const zones = [["s5Epd", "epd"], ["s5Eng", "eng"], ["s5Kit", "kit"]].map(([id, k]) => { const fs = $(id).closest("fieldset"); fs.dataset.s5drop = k; return fs; });
+  const hint = document.createElement("div"); hint.className = "s5-dropbox"; hint.textContent = "ou arraste e solte a ePD / eRPD aqui"; hint.onclick = () => $("f5Epd").click();
+  $("s5EpdSt").before(hint);
+  pane.addEventListener("dragenter", (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth++; pane.classList.add("s5-dragging"); });
+  pane.addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; pane.classList.remove("s5-dragging"); zones.forEach((z) => z.classList.remove("over")); } });
+  pane.addEventListener("dragover", (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy";
+    const z = e.target.closest && e.target.closest("[data-s5drop]"); zones.forEach((x) => x.classList.toggle("over", x === z)); });
+  pane.addEventListener("drop", (e) => {
+    if (!hasFiles(e)) return; e.preventDefault(); depth = 0; pane.classList.remove("s5-dragging");
+    const z = e.target.closest && e.target.closest("[data-s5drop]"); zones.forEach((x) => x.classList.remove("over"));
+    const files = [...e.dataTransfer.files], force = z ? z.dataset.s5drop : null;
+    const xl = files.filter((f) => /\.(xlsx|xlsm|xls)$/i.test(f.name)), kit = files.filter((f) => /\.(zip|mos|txt)$/i.test(f.name));
+    let epd = [], eng = [];
+    if (force === "epd") epd = xl; else if (force === "eng") eng = xl; else if (force === "kit") kit.push(...xl);
+    else xl.forEach((f) => (/ENG[\s_-]*SI/i.test(f.name) ? eng : epd).push(f));
+    if (epd.length) feed($("f5Epd"), [epd[0]]);
+    if (eng.length || (epd.length > 1 && !force)) feed($("f5Eng"), eng.concat(force ? [] : epd.slice(1)));
+    if (kit.length) feed($("f5Kit"), kit);
+  });
+})();
 })();
 
 // ================= XML_ERICSSON =================
