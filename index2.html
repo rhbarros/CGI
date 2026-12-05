@@ -5226,6 +5226,7 @@ render();
 })();
 
 // ---------- 10 · ENG-SI: módulo do Baseline-Huawei (Eudenes Jr.), carregado só ao abrir a aba ----------
+window.ENGSI_FOLDER = "https://drive.google.com/drive/folders/16M9lOeaCrZlFcjjUU_Td3QR_FKknmqxT";  // pasta ENG_SI desta ferramenta
 window.TB_HIST_URL = window.TB_HIST_URL || "https://script.google.com/macros/s/AKfycbx0jKll4isi6nkpzdCFqo_V6MJHdGoEo5m5OBopWzjzb4DE0uzXIj-ESWhJEy7zV7a4/exec";
 let ENGSI_ON = false;
 function engsiShow(){
@@ -7465,7 +7466,9 @@ var ENGSI_CORE = (function () {
       .then(function (d) { if (!d || !d.ok) throw new Error((d && d.erro) || "resposta inválida do Google"); return d; });
   }
   function saveCache() { try { localStorage.setItem(LS, JSON.stringify({ at: Date.now(), db: S.db, cfg: S.cfg })); } catch (e) {} }
-  function loadCache() { try { var c = JSON.parse(localStorage.getItem(LS) || "null"); if (c && c.db) { S.db = c.db; S.cacheAt = c.at; } if (c && c.cfg) S.cfg = c.cfg; } catch (e) {} }
+  function loadCache() { try { var c = JSON.parse(localStorage.getItem(LS) || "null"); if (c && c.db) { S.db = c.db; S.cacheAt = c.at; } if (c && c.cfg) S.cfg = c.cfg; } catch (e) {} forceFolder(); }
+  // Ferramenta Ericsson RAN (index2): pasta ENG_SI própria, fixa no código (window.ENGSI_FOLDER); a chave continua a da configuração
+  function forceFolder() { if (window.ENGSI_FOLDER) { S.cfg = { folder: window.ENGSI_FOLDER, key: (S.cfg && S.cfg.key) || "" }; } }
   function arr(v) { return Array.isArray(v) ? v : String(v || "").split(" | ").filter(Boolean); }
   function normRow(r) {
     r.obs = arr(r.obs); r.fix = arr(r.fix); r.rank = +r.rank || 0; r.ver = +r.ver || 0;
@@ -7479,7 +7482,7 @@ var ENGSI_CORE = (function () {
       if (!d.rows) { S.outdated = true; throw new Error("o Apps Script ainda não tem a parte ENG-SI"); }
       S.outdated = false;
       S.db = { rows: (d.rows || []).map(normRow), files: d.files || [], rules: d.rules || [], fixes: d.fixes || [] };
-      if (d.cfg) S.cfg = { folder: d.cfg.folder || "", key: d.cfg.key || "" };
+      if (d.cfg) { S.cfg = { folder: d.cfg.folder || "", key: (window.ENGSI_FOLDER && S.cfg && S.cfg.key) || d.cfg.key || "" }; forceFolder(); }
       if (!("cfg" in d)) { S.outdated = true; }
       S.loaded = true; S.err = ""; saveCache();
       window.dispatchEvent(new Event("engsi:db"));
@@ -7626,6 +7629,8 @@ var ENGSI_CORE = (function () {
     if (!/^[A-Za-z0-9_-]{30,}$/.test(key)) return Promise.reject(new Error("a chave da API começa com “AIza” e tem uns 39 caracteres"));
     var old = S.cfg; S.cfg = { folder: "https://drive.google.com/drive/folders/" + id, key: key };
     return listDrive().then(function (files) {
+      // com a pasta fixa desta ferramenta, a configuração fica só neste navegador (não troca a pasta do banco compartilhado)
+      if (window.ENGSI_FOLDER) { saveCache(); S.cfgOpen = false; return files; }
       return gPost({ a: "eng_cfg", folder: S.cfg.folder, key: S.cfg.key }).then(function () { saveCache(); S.cfgOpen = false; return files; });
     }, function (e) { S.cfg = old; throw e; });
   }
