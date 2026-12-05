@@ -861,6 +861,7 @@ hget ^NRCellDU cellLocalId|nRPCI|nRTAC|nCI|secondaryCellOnly|cellState|ssbFreque
   <!-- ================= 11 · REUSO_4G_EXISTENTE (código no reuso.js, dentro do oss.js) ================= -->
   <div id="p-ru" style="display:none;flex-direction:column;gap:13px">
     <section class="panel" id="ruPanel"></section>
+    <section class="panel" id="ruExecPanel"></section>
   </div>
   <div id="p-bk" style="display:none;flex-direction:column;gap:13px">
     <section class="panel">
@@ -7223,7 +7224,7 @@ function ruDraw(){
       <div class="row" style="margin-top:8px"><button class="btn primary" id="ruZip"${o.errors.length ? " disabled" : ""}>⬇ Baixar scripts (.zip)</button><span class="note" id="ruMsg"></span></div>
       ${o.files.filter((f) => /\.mos$/.test(f.name)).map((f) => `<details><summary class="note" style="cursor:pointer">${escH(f.name.split("/").pop())}</summary><pre class="stpre">${escH(f.data.slice(0, 60000))}${f.data.length > 60000 ? "\n…" : ""}</pre></details>`).join("")}`;
   }
-  P.innerHTML = h;
+  P.innerHTML = h; if (!RX.running) setTimeout(rxDraw, 0);
   $("ruFind").onclick = () => ruFind(); $("ruEnd").onkeydown = (e) => { if (e.key === "Enter") ruFind(); };
   $("ruNode").onchange = (e) => { RU.node = e.target.value; RU.ex = null; RU.out = null; ruDraw(); };
   $("ruRead").onclick = () => ruRead();
@@ -7242,6 +7243,98 @@ function ruDraw(){
     if (k === "dl" && r.dl && !r._bw && RU_BW[r.dl]) { r.bw = String(RU_BW[r.dl]); r._dl = true; RU.out = null; return ruDraw(); }
     if (k === "suffix") { ["_cid", "_pci", "_rach", "_tac", "_sef", "_equip"].forEach((x) => delete r[x]); ruDefaults(r); ruDraw(); } else { r["_" + ({ cellId: "cid" }[k] || k)] = true; if (k === "pci") ruDraw(); } RU.out = null; });
   P.querySelectorAll("[data-rudel]").forEach((b) => b.onclick = () => { RU.rows.splice(+b.dataset.rudel, 1); RU.out = null; ruDraw(); });
+}
+
+// ---------- Executar no site: scripts gerados acima + scripts adicionados, enviados ao servidor e rodados com run no nó (um por vez) ----------
+const RX = { extra: [], skip: {}, items: [], running: false, stop: false, job: null, cur: -1, logTxt: "", ask: null };
+function rxList(){
+  const gen = (RU.out && !RU.out.errors.length ? RU.out.files : []).filter((f) => /\.mos$/i.test(f.name)).map((f) => ({ key: "g:" + f.name, name: f.name.split("/").pop(), text: f.data, src: "gerado" }));
+  return gen.concat(RX.extra.map((f, i) => ({ key: "x:" + i + ":" + f.name, name: f.name, text: f.text, src: "adicionado", xi: i })));
+}
+function rxNode(){ return String(RU.node || (RU.ex && RU.ex.node) || "").trim().toUpperCase(); }
+async function rxAdd(files){
+  for (const f of files) { if (!/\.(mos|txt)$/i.test(f.name)) continue; RX.extra.push({ name: f.name, text: await f.text() }); }
+  RX.extra.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })); rxDraw();
+}
+function rxDraw(){
+  const P = $("ruExecPanel"); if (!P) return; const n = rxNode(), L = rxList();
+  const stIcon = (k) => { const it = RX.items.find((x) => x.key === k); return !it ? "" : it.st === "run" ? "⏳ rodando" : it.st === "ok" ? "✔ ok" + (it.errs ? ` · ${it.errs} linha(s) com erro` : "") : it.st === "err" ? "✖ " + escH(it.msg || "erro") : it.st === "wait" ? "na fila" : it.st === "skip" ? "não rodou" : ""; };
+  let h = `<div class="ph"><h2>Executar no site</h2><span class="note">os scripts marcados são enviados ao servidor e rodados com <code>run</code> no nó, na ordem da lista, pela mesma sessão do login da aba 07</span></div>
+    <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap">
+      <span class="note">Nó: <b class="mono">${escH(n || "— leia o site acima —")}</b></span>
+      <button class="btn" id="rxPick"${RX.running ? " disabled" : ""}>+ Adicionar scripts (.mos)</button><input type="file" id="rxFile" accept=".mos,.txt" multiple hidden>
+      ${RX.extra.length && !RX.running ? `<button class="btn" id="rxClr">Limpar adicionados</button>` : ""}
+    </div>
+    <div class="s5-dropbox" id="rxDrop" style="margin:8px 0">arraste e solte scripts .mos aqui (entram depois dos gerados, em ordem de nome)</div>
+    ${L.length ? `<div style="overflow:auto"><table class="sttbl"><thead><tr><th></th><th>#</th><th>Script</th><th>Origem</th><th>Linhas</th><th>Alterações</th><th>Status</th><th></th></tr></thead><tbody>${L.map((f, i) => {
+      const w = f.text.split("\n").filter((l) => WRITE.test(l.trim()) && !l.trim().startsWith("//")).length;
+      return `<tr><td><input type="checkbox" data-rxk="${escH(f.key)}"${RX.skip[f.key] ? "" : " checked"}${RX.running ? " disabled" : ""}></td><td>${i + 1}</td><td class="mono">${escH(f.name)}</td><td class="note">${f.src}</td><td>${f.text.split("\n").length}</td><td>${w}</td><td class="note">${stIcon(f.key)}</td><td>${f.xi != null && !RX.running ? `<button class="btn" data-rxdel="${f.xi}" title="Remover">✕</button>` : ""}</td></tr>`; }).join("")}</tbody></table></div>`
+      : `<div class="note">Gere os scripts acima (botão "Gerar scripts") ou adicione arquivos .mos.</div>`}
+    <div class="row" style="margin-top:8px;gap:8px">
+      ${RX.running ? `<button class="btn" id="rxStop">■ Parar depois do script atual</button>` : `<button class="btn primary" id="rxGo"${!n || !L.length ? " disabled" : ""}>▶ Revisar e executar em ${escH(n || "…")}</button>`}
+      ${RX.logTxt && !RX.running ? `<button class="btn" id="rxLog">⬇ Log da execução (.txt)</button>` : ""}<span class="note" id="rxMsg"></span>
+    </div>
+    <div id="rxConfirm"></div><div id="rxLive" class="note mono" style="margin-top:6px">${RX.running && RX.live ? escH(RX.live) : ""}</div>
+    ${RX.items.filter((x) => x.out).map((x) => `<details><summary class="note" style="cursor:pointer">saída · ${escH(x.name)}</summary><pre class="stpre">${escH(x.out.slice(-60000))}</pre></details>`).join("")}`;
+  P.innerHTML = h;
+  const pick = $("rxPick"); if (pick) { pick.onclick = () => $("rxFile").click(); $("rxFile").onchange = async (e) => { await rxAdd([...e.target.files]); e.target.value = ""; }; }
+  if ($("rxClr")) $("rxClr").onclick = () => { RX.extra = []; rxDraw(); };
+  const dz = $("rxDrop"); dz.onclick = () => !RX.running && $("rxFile").click();
+  dz.ondragover = (e) => { e.preventDefault(); dz.style.borderColor = "var(--c1)"; }; dz.ondragleave = () => { dz.style.borderColor = ""; };
+  dz.ondrop = (e) => { e.preventDefault(); dz.style.borderColor = ""; if (!RX.running) rxAdd([...e.dataTransfer.files]); };
+  P.querySelectorAll("[data-rxk]").forEach((c) => c.onchange = () => { if (c.checked) delete RX.skip[c.dataset.rxk]; else RX.skip[c.dataset.rxk] = 1; });
+  P.querySelectorAll("[data-rxdel]").forEach((b) => b.onclick = () => { RX.extra.splice(+b.dataset.rxdel, 1); rxDraw(); });
+  if ($("rxGo")) $("rxGo").onclick = rxReview;
+  if ($("rxStop")) $("rxStop").onclick = () => { RX.stop = true; $("rxMsg").textContent = "vai parar depois do script atual…"; };
+  if ($("rxLog")) $("rxLog").onclick = () => offer([{ name: `${rxNode()}_REUSO_execucao_${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "")}.txt`, data: RX.logTxt }], $("rxMsg"));
+}
+function rxReview(){
+  const n = rxNode(), sel = rxList().filter((f) => !RX.skip[f.key]);
+  if (!sel.length) { $("rxMsg").textContent = "Nenhum script marcado."; return; }
+  const sv = ruServer(n), s = servers[sv.i];
+  if (!s || !s.host) { $("rxMsg").textContent = "Nenhum servidor configurado: cadastre e faça o login na aba 07."; return; }
+  if (!SS.some((x) => x.key === keyOf(s) && x.logged)) { $("rxMsg").textContent = `Faça o login no ${s.name} na aba 07 (a execução usa a mesma sessão).`; return; }
+  const writes = sel.flatMap((f) => f.text.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("//") && WRITE.test(l)).map((l) => f.name + ": " + l));
+  $("rxConfirm").innerHTML = `<div class="oss-ask"><b>Confirme a execução em ${escH(n)} (${escH(s.name)}${sv.ip ? " · IP " + escH(sv.ip) : ""})</b>
+    <span class="note" style="margin:0">${sel.length} script(s), na ordem: ${escH(sel.map((f) => f.name).join(" → "))}. ${writes.length} comando(s) de alteração:</span>
+    <pre class="oss-out" style="max-height:220px">${escH(writes.slice(0, 300).join("\n"))}${writes.length > 300 ? "\n…" : ""}</pre>
+    <label class="note" style="margin:0"><input type="checkbox" id="rxOk"> Conferi o nó e os scripts e quero executar</label>
+    <label class="note" style="margin:0"><input type="checkbox" id="rxHalt" checked> parar a fila se um script der erro</label>
+    <div class="row" style="margin:0"><button class="btn primary" id="rxRun" disabled>Executar no nó</button><button class="btn" id="rxCancel">Cancelar</button></div></div>`;
+  try { $("rxConfirm").scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) {}
+  $("rxOk").onchange = () => $("rxRun").disabled = !$("rxOk").checked;
+  $("rxCancel").onclick = () => $("rxConfirm").innerHTML = "";
+  $("rxRun").onclick = () => { const halt = $("rxHalt").checked; $("rxConfirm").innerHTML = ""; rxRun(n, sel, halt); };
+}
+async function rxRun(n, sel, halt){
+  const sv = ruServer(n), s = servers[sv.i];
+  RX.running = true; RX.stop = false; RX.items = sel.map((f) => ({ key: f.key, name: f.name, text: f.text, st: "wait", out: "" }));
+  RX.logTxt = `Execução REUSO_4G · ${n} · ${s.name}${sv.ip ? " (IP " + sv.ip + ")" : ""} · ${new Date().toLocaleString("pt-BR")}\n`; rxDraw();
+  log(`[Reuso 4G] executando ${sel.length} script(s) em ${n} (${s.name}): ${sel.map((f) => f.name).join(", ")}`, "cmd");
+  for (const it of RX.items) {
+    if (RX.stop) { it.st = "skip"; continue; }
+    it.st = "run"; RX.live = `${it.name}: enviando…`; rxDraw();
+    const body = Object.assign({ node: n, cmds: [], upload: { name: it.name.replace(/[^\w.\-]/g, "_"), text: it.text } }, nodeCreds(n), nodeOpts(), { server: keyOf(s), lane: 6, keepOpen: true, confirmWrites: true, timeout: 3600 });
+    if (sv.ip) { body.openCmd = `amos ${sv.ip}`; body.switchCmd = `!amos ${sv.ip}`; }
+    try {
+      const r = await call("/job", body); if (!r.ok) throw new Error(r.erro || "não iniciou");
+      RX.job = r.id; let j, since = 0;
+      for (;;) { await new Promise((ok) => setTimeout(ok, 1000)); j = await call(`/job?id=${r.id}&since=${since}`);
+        if (j.log && j.log.length) { since += j.log.length; RX.live = `${it.name}: ${String(j.log[j.log.length - 1]).slice(0, 160)}`; const lv = $("rxLive"); if (lv) lv.textContent = RX.live; }
+        if (j.state === "ask") { await call("/job/answer", { id: r.id, answer: "y" }); continue; }
+        if (j.state !== "running") break; }
+      it.out = String(await call(`/job/out?id=${r.id}`) || "");
+      it.errs = (it.out.match(/^.*\b(ERROR|Error:|Failed|FAILED|not found)\b.*$/gm) || []).length;
+      if (j.state === "error") { it.st = "err"; it.msg = j.error || "erro no helper"; } else it.st = "ok";
+    } catch (e) { it.st = "err"; it.msg = String(e.message || e); }
+    RX.logTxt += `\n===== ${it.name} · ${it.st === "ok" ? "ok" : "ERRO: " + (it.msg || "")}${it.errs ? " · " + it.errs + " linha(s) com erro" : ""} =====\n${it.out}\n`;
+    log(`[Reuso 4G] ${it.name}: ${it.st === "ok" ? "ok" : "erro " + (it.msg || "")}${it.errs ? ` (${it.errs} linha(s) com erro na saída)` : ""}`, it.st === "ok" && !it.errs ? "" : "er");
+    if (it.st === "err" && halt) RX.stop = true;
+    rxDraw();
+  }
+  RX.running = false; RX.job = null; RX.live = "";
+  const ok = RX.items.filter((x) => x.st === "ok").length; rxDraw();
+  $("rxMsg").textContent = `${ok}/${RX.items.length} script(s) executado(s)` + (RX.items.some((x) => x.st === "skip") ? " · fila parada" : "") + ". Baixe o log ou confira a saída abaixo.";
 }
 window.REUSO4G = { onShow: () => { if (!$("ruEnd")) ruDraw(); }, state: RU };
 ruDraw();
