@@ -4088,6 +4088,56 @@ async function xDrvGo(){
   } catch (e) { st.textContent = "não deu para ler a pasta: " + (e.message || e) + (/referer|blocked|API key/i.test(String(e.message)) ? " (a chave precisa aceitar este site)" : ""); }
 }
 $("xDrvGo").onclick = xDrvGo; $("xDrvSite").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); xDrvGo(); } };
+// mesma busca para as abas 03 (Scripts 5G) e 05 (Script 4G): baixa as ENG-SI e entrega como arquivos ao botão "Adicionar ENG-SI" da aba
+window.ENGDRV = { async files(wants, say){
+  const c = xDrvCfg(); if (!c.id) throw new Error("pasta ENG-SI não configurada (aba 10 · ⚙ Pasta e chave)");
+  if (!c.key) { const e = new Error("nokey"); e.nokey = true; throw e; }
+  const GD = "https://www.googleapis.com/drive/v3/files", K = encodeURIComponent(c.key);
+  const isX = (f) => /\.(xlsx|xlsm)$/i.test(f.name) || f.mimeType === "application/vnd.google-apps.spreadsheet";
+  say("consultando a pasta…"); const all = await xDrvList(c), zips = all.filter((f) => /\.zip$/i.test(f.name));
+  const done = new Set(), out = [], miss = [];
+  for (let wi = 0; wi < wants.length; wi++) {
+    const site = wants[wi], want = xNorm(site), pre = `${wi + 1}/${wants.length} · ${site}: `; let found = 0;
+    if (out.some((f) => xNorm(f.name).includes(want))) continue;
+    for (const f of all.filter((f) => isX(f) && xNorm(f.name).includes(want)).slice(0, 3)) {
+      found++; if (done.has(f.id)) continue; done.add(f.id); say(pre + `baixando ${f.name}…`);
+      const gs = f.mimeType === "application/vnd.google-apps.spreadsheet";
+      const url = gs ? `${GD}/${encodeURIComponent(f.id)}/export?mimeType=${encodeURIComponent("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}&key=${K}` : `${GD}/${encodeURIComponent(f.id)}?alt=media&supportsAllDrives=true&key=${K}`;
+      out.push(new File([await (await xDrvFetch(url)).arrayBuffer()], gs ? f.name + ".xlsx" : f.name));
+    }
+    if (!found) for (const z of zips) {
+      let zip = XDRV.zips[z.id + z.modifiedTime];
+      if (!zip) { say(pre + `abrindo ${z.name} (${Math.round((+z.size || 0) / 1e6)} MB)…`);
+        zip = XDRV.zips[z.id + z.modifiedTime] = await JSZip.loadAsync(await (await xDrvFetch(`${GD}/${encodeURIComponent(z.id)}?alt=media&supportsAllDrives=true&key=${K}`)).arrayBuffer()); }
+      const names = Object.keys(zip.files).filter((n) => !zip.files[n].dir && /\.(xlsx|xlsm)$/i.test(n) && !/(^|\/)~\$/.test(n) && xNorm(n.split("/").pop()).includes(want)).slice(0, 3);
+      for (const n of names) { found++; const k = z.id + ":" + n; if (done.has(k)) continue; done.add(k); out.push(new File([await zip.files[n].async("arraybuffer")], n.split("/").pop())); }
+      if (names.length) break;
+    }
+    if (!found) miss.push(site);
+  }
+  return { files: out, miss };
+},
+  wants(raw){ return [...new Set(String(raw || "").split(/[\s,;|]+/).map((x) => x.trim()).filter((x) => xNorm(x).length >= 3))]; },
+  folder(){ return xDrvCfg().folder || "https://drive.google.com/"; },
+  mount(p, inputId){   // p = prefixo dos ids (ex.: "s5", "g4"); insere o campo depois do status da ENG-SI da aba
+    const stEl = document.getElementById(p + "EngSt"); if (!stEl || document.getElementById(p + "DrvSite")) return;
+    stEl.insertAdjacentHTML("afterend", `<div class="row" style="margin-top:8px;align-items:center"><textarea id="${p}DrvSite" rows="2" placeholder="Sites: um ou vários (vírgula, espaço ou um por linha)" style="flex:1;min-width:150px;resize:vertical;font-family:inherit"></textarea><button class="btn" id="${p}DrvGo" title="Procura a ENG-SI de cada site na pasta ENG_SI do Google Drive (também dentro de .zip) e carrega aqui">Puxar da pasta ENG-SI</button></div>
+      <p class="note" style="margin:6px 0 0"><a id="${p}DrvLink" href="#" target="_blank" rel="noopener">📂 Abrir a pasta ENG-SI no Drive</a> · <span id="${p}DrvSt"></span></p>`);
+    const a = document.getElementById(p + "DrvLink"), set = () => { a.href = ENGDRV.folder(); }; set(); a.addEventListener("mousedown", set); a.addEventListener("focus", set);
+    const st = document.getElementById(p + "DrvSt"), ta = document.getElementById(p + "DrvSite");
+    const go = async () => {
+      const w = ENGDRV.wants(ta.value); if (!w.length) { st.textContent = "informe o nome do site (um ou vários)."; return; }
+      try {
+        const r = await ENGDRV.files(w, (m) => { st.textContent = m; });
+        if (r.files.length) { const inp = document.getElementById(inputId), dt = new DataTransfer(); r.files.forEach((f) => dt.items.add(f)); inp.files = dt.files; inp.dispatchEvent(new Event("change")); }
+        st.innerHTML = (r.files.length ? `carregada(s) ${r.files.length} planilha(s): ${escH(r.files.map((f) => f.name).join(", "))}` : "nada carregado")
+          + (r.miss.length ? ` · <span style="color:var(--warn,#c80)">sem ENG-SI na pasta: ${escH(r.miss.join(", "))}</span>` : "");
+      } catch (e) { st.innerHTML = e.nokey ? "falta a chave da API do Drive: configure na aba 10 · ENG-SI (⚙ Pasta e chave). Sem a chave, abra a pasta pelo link, baixe e use <b>Adicionar ENG-SI</b>."
+        : escH("não deu para ler a pasta: " + (e.message || e) + (/referer|blocked|API key/i.test(String(e.message)) ? " (a chave precisa aceitar este site)" : "")); }
+    };
+    document.getElementById(p + "DrvGo").onclick = go; ta.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); go(); } };
+  } };
+setTimeout(() => { ENGDRV.mount("s5", "f5Eng"); ENGDRV.mount("g4", "f4Eng"); }, 0);
 function engStatus(){
   $("xEngSt").innerHTML = XS.engs.length ? `${XS.engs.length} site(s): ` + XS.engs.map((s) => `<span class="pill cy">${escH(s.site)}</span>`).join(" ") : "Nenhuma ENG-SI carregada. Pode selecionar várias de uma vez.";
 }
